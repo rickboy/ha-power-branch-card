@@ -91,7 +91,7 @@ Sensors can report W, kW or MW.
 ## Limits
 
 - Grid and battery each need one signed sensor. If you have separate import and export sensors, combine them with a template helper.
-- The split between solar, battery and grid is worked out, not measured. Solar is assumed to charge the battery first, then export, then supply the home.
+- Your sensors show totals, not where each watt went, so the card works out the split between solar, battery and grid. It uses the same order as Power Flow Card Plus and Home Assistant's Energy dashboard: solar charges the battery first, then exports, then supplies the home.
 
 ## Development
 
