@@ -1,5 +1,5 @@
 /*!
- * power-branch-card 1.2.0
+ * power-branch-card 1.3.0
  * Live power flow for Home Assistant with any number of devices branching off Home.
  * https://github.com/rickboy/ha-power-branch-card
  * MIT licence
@@ -14,7 +14,7 @@
   const LABELS = {
     title: 'Title', home: 'Total house load', solar: 'Solar', grid: 'Grid', battery: 'Battery', entity: 'Power sensor', name: 'Name',
     import: 'Or: import sensor', export: 'Export sensor', charge: 'Or: charging sensor', discharge: 'Discharging sensor',
-    positive: 'A positive reading means', state_of_charge: 'State of charge', devices: 'Devices', untracked: 'Show untracked power', animate: 'Moving dots',
+    positive: 'A positive reading means', state_of_charge: 'State of charge', devices: 'Devices', untracked: 'Show untracked power', animate: 'Moving dots', fill: 'Fill circles with colour', tap_action: 'Tap action',
     max_power: 'Power at full dot speed', slowest: 'Dot trip time near zero power', fastest: 'Dot trip time at full speed'
   };
   const NS = 'http://www.w3.org/2000/svg', ROW = 46;
@@ -22,7 +22,7 @@
     '.w{position:relative}svg{position:absolute;inset:0;overflow:visible}path{fill:none;stroke-linecap:round}' +
     '.b{stroke-width:1.2}.d{position:absolute;left:-3px;top:-3px;width:6px;height:6px;border-radius:50%;pointer-events:none}' +
     '.n{position:absolute;box-sizing:border-box;border:2px solid;border-radius:50%;background:var(--card-background-color,#1c1c1c);display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--primary-text-color);font-size:12px;line-height:1.25;cursor:pointer}' +
-    '.n ha-icon{--mdc-icon-size:var(--i,22px)}.s ha-icon{--mdc-icon-size:18px}.h{border-width:4px}.n b{font-weight:500;white-space:pre;text-align:center}' +
+    '.n ha-icon{--mdc-icon-size:var(--i,22px)}.s ha-icon{--mdc-icon-size:18px}.h{border-width:4px}.f .n{isolation:isolate}.f .n::before{content:"";position:absolute;inset:0;border-radius:50%;background:var(--tint);opacity:.2;z-index:-1}.n b{font-weight:500;white-space:pre;text-align:center}' +
     '.l{position:absolute;font-size:12px;color:var(--secondary-text-color);white-space:nowrap;text-align:center;width:90px}' +
     '.k{position:absolute;right:0;font-size:13px;line-height:17px;cursor:pointer;color:var(--primary-text-color)}.k span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.k .p{color:var(--secondary-text-color);font-variant-numeric:tabular-nums}' +
     '.z{opacity:.5}:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}@media(prefers-reduced-motion:reduce){.d{display:none}}';
@@ -38,6 +38,8 @@
     const sh = Math.min(solar - sb - sg, home), bh = Math.min(discharge - bg, home - sh), gh = Math.min(imp - gb, home - sh - bh);
     return { sh, sb, sg, gh, gb, bh, bg };
   };
+
+  const OFF = ['off', 'false', 'no', 'disconnected', 'not_connected', 'unplugged'];
 
   class PowerBranchCard extends HTMLElement {
     setConfig(c) {
@@ -100,17 +102,36 @@
       if (w === null) return 'n/a';
       return Math.abs(w) >= 1000 ? (w / 1000).toFixed(1) + ' kW' : Math.round(w) + ' W';
     }
-    _tap(e, id) {
-      if (!id) { e.style.cursor = 'default'; return; }
-      const go = () => this.dispatchEvent(new CustomEvent('hass-more-info', { bubbles: true, composed: true, detail: { entityId: id } }));
-      e.tabIndex = 0; e.setAttribute('role', 'button'); e.onclick = go;
-      e.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); } };
+    // o is the circle's settings. Without a tap action, a tap opens the sensor. Actions go to Home Assistant's own handler.
+    _tap(e, o) {
+      const has = k => o[k] && o[k].action && o[k].action !== 'none', off = o.tap_action && o.tap_action.action === 'none';
+      if (!(has('tap_action') || has('hold_action') || has('double_tap_action') || (o.entity && !off))) { e.style.cursor = 'default'; return; }
+      const send = (type, detail) => this.dispatchEvent(new CustomEvent(type, { bubbles: true, composed: true, detail: detail }));
+      const act = kind => {
+        const a = o[kind + '_action'];
+        if (has(kind + '_action')) send('hass-action', { action: kind, config: Object.assign({}, o, { entity: a.entity || o.entity }) });
+        else if (kind === 'tap' && !off && o.entity) send('hass-more-info', { entityId: o.entity });
+      };
+      let hold, held = false, wait;
+      e.tabIndex = 0; e.setAttribute('role', 'button');
+      if (has('hold_action')) {
+        e.onpointerdown = () => { held = false; clearTimeout(hold); hold = setTimeout(() => { held = true; act('hold'); }, 500); };
+        e.onpointerup = e.onpointerleave = e.onpointercancel = () => clearTimeout(hold);
+        e.oncontextmenu = ev => ev.preventDefault();
+        e.style.touchAction = 'manipulation';
+      }
+      e.onclick = () => {
+        if (held) { held = false; return; }
+        if (!has('double_tap_action')) { act('tap'); return; }
+        if (wait) { clearTimeout(wait); wait = 0; act('double_tap'); } else wait = setTimeout(() => { wait = 0; act('tap'); }, 250);
+      };
+      e.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); act('tap'); } };
     }
-    _node(x, y, rad, color, icon, id, cls) {
+    _node(x, y, rad, color, icon, conf, cls) {
       const n = el('div', 'n ' + cls, this._wrap);
-      n.style.cssText = 'left:' + (x - rad) + 'px;top:' + (y - rad) + 'px;width:' + 2 * rad + 'px;height:' + 2 * rad + 'px;border-color:' + color;
+      n.style.cssText = 'left:' + (x - rad) + 'px;top:' + (y - rad) + 'px;width:' + 2 * rad + 'px;height:' + 2 * rad + 'px;border-color:' + color + ';--tint:' + color;
       el('ha-icon', '', n).setAttribute('icon', icon);
-      this._tap(n, id);
+      this._tap(n, conf);
       return n;
     }
     _line(d, color) {
@@ -137,7 +158,7 @@
       el('style', '', root).textContent = CSS;
       const card = el('ha-card', '', root);
       if (c.title) el('div', 't', card).textContent = c.title;
-      const wrap = this._wrap = el('div', 'w', card); wrap.style.height = H + 'px';
+      const wrap = this._wrap = el('div', c.fill ? 'w f' : 'w', card); wrap.style.height = H + 'px';
       if (this._k < 1) wrap.style.cssText += ';width:' + w + 'px;transform-origin:0 0;transform:scale(' + this._k + ');margin-bottom:' + H * (this._k - 1) + 'px';
       this._svg = document.createElementNS(NS, 'svg'); this._svg.setAttribute('width', '100%'); this._svg.setAttribute('height', H); wrap.appendChild(this._svg);
       this._svg.appendChild(this._gb = document.createElementNS(NS, 'g')); this._dots = el('div', '', wrap); // lines, then dots, then circles
@@ -145,7 +166,7 @@
       const X = { g: x0, s: x1, h: x2 }, lx = X.h + R + r + 26 + 20 * z, ys = m - 98, yb = m + 98;
       const solar = c.solar, grid = c.grid, bat = c.battery, F = this._f = {}, V = this._v = {};
       const big = (key, x, y, color, icon, conf, name, ly) => {
-        const n = this._node(x, y, R, color, conf.icon || icon, conf.entity, key === 'home' ? 'h' : '');
+        const n = this._node(x, y, R, color, conf.icon || icon, conf, key === 'home' ? 'h' : '');
         V[key] = el('b', '', n);
         const l = el('div', 'l', wrap); l.textContent = conf.name || name; l.style.cssText = 'left:' + (x - 45) + 'px;top:' + ly + 'px';
         return n;
@@ -174,13 +195,13 @@
       if (solar) big('solar', S[0], S[1], C.solar, 'mdi:solar-power', solar, 'Solar', ys - R - 18);
       if (grid) big('grid', G[0], G[1], C.grid, 'mdi:transmission-tower', Object.assign({}, grid, { entity: grid.import || grid.export || grid.entity }), 'Grid', m + R + 3);
       if (bat) { this._bn = big('battery', B[0], B[1], C.bin, 'mdi:battery-high', Object.assign({}, bat, { entity: bat.charge || bat.discharge || bat.entity }), 'Battery', yb + R + 3); if (z < 0.6) { this._bn.style.fontSize = '10.5px'; this._bn.style.setProperty('--i', '18px'); } }
-      big('home', X.h, m, C.solar, 'mdi:home', { entity: c.home.entity || c.home, name: c.home.name, icon: c.home.icon }, 'Home', m + R + 3);
+      big('home', X.h, m, C.solar, 'mdi:home', c.home.entity ? c.home : { entity: c.home }, 'Home', m + R + 3);
       this._rows.forEach(o => {
         const st = o.d.entity && this._hass.states[o.d.entity], nm = o.d.name || (st && st.attributes.friendly_name) || o.d.entity;
-        o.n = this._node(o.x, o.y, r, o.d.color, o.d.icon || (st && st.attributes.icon) || 'mdi:power-socket-au', o.d.entity, 's');
+        o.n = this._node(o.x, o.y, r, o.d.color, o.d.icon || (st && st.attributes.icon) || 'mdi:power-socket-au', o.d, 's');
         o.t = el('div', 'k', wrap); o.t.style.cssText = 'left:' + (o.x + r + 6) + 'px;top:' + (o.y - 17) + 'px';
         const a = el('span', '', o.t); a.textContent = a.title = nm; o.p = el('span', 'p', o.t);
-        this._tap(o.t, o.d.entity); o.t.removeAttribute('tabindex');
+        this._tap(o.t, o.d); o.t.removeAttribute('tabindex');
       });
     }
     _path(p) {
@@ -209,15 +230,15 @@
       if (f.live !== on) { f.live = on; f.b.style.visibility = on ? '' : 'hidden'; }
       this._run(f);
     }
-    // Colours the home circle by where its power comes from: clockwise from 3 o'clock, grid, battery, solar.
-    _ring(f) {
-      const n = this._v.home.parentNode, total = f.gh + f.bh + f.sh, parts = [['Grid', f.gh, C.grid], ['Battery', f.bh, C.bout], ['Solar', f.sh, C.solar]];
+    // Colours a circle by its shares: clockwise from 3 o'clock, in the order given. plain is used when there is nothing to share out.
+    _ring(n, parts, plain) {
+      const used = parts.filter(p => p[1] > 0), total = used.reduce((a, p) => a + p[1], 0), face = 'var(--card-background-color,#1c1c1c)';
       let at = 0;
-      const stops = total > 0 ? parts.map(p => { const from = at; at += p[1] / total * 100; return p[2] + ' ' + from + '% ' + at + '%'; }) : [C.grid + ' 0% 100%'];
-      const face = 'var(--card-background-color,#1c1c1c)';
+      const stops = total > 0 ? used.map(p => { const from = at; at += p[1] / total * 100; return p[2] + ' ' + from + '% ' + at + '%'; }) : [plain + ' 0% 100%'];
       n.style.borderColor = 'transparent';
       n.style.background = 'linear-gradient(' + face + ',' + face + ') padding-box,conic-gradient(from 90deg,' + stops.join(',') + ') border-box';
-      n.title = total > 0 ? parts.filter(p => p[1] > 0).map(p => p[0] + ' ' + Math.round(p[1] / total * 100) + '%').join(', ') : '';
+      n.style.setProperty('--tint', total > 0 ? used.reduce((a, p) => (p[1] > a[1] ? p : a))[2] : plain);
+      n.title = used.map(p => p[0] + ' ' + Math.round(p[1] / total * 100) + '%').join(', ');
     }
     _draw() {
       if (!this._hass || !this._c || !this.isConnected) return;
@@ -225,7 +246,7 @@
       if (room !== this._w) { this._w = room; this._k = room / w; this._sig = ''; }
       const c = this._c, home = c.home.entity || c.home;
       const gc = c.grid || {}, bt = c.battery || {};
-      const ids = [home, c.solar && c.solar.entity, gc.entity, gc.import, gc.export, bt.entity, bt.charge, bt.discharge, bt.state_of_charge].concat(this._rows.map(o => o.d.entity));
+      const ids = [home, c.solar && c.solar.entity, gc.entity, gc.import, gc.export, bt.entity, bt.charge, bt.discharge, bt.state_of_charge].concat(this._rows.map(o => o.d.entity), this._rows.map(o => o.d.connected));
       const sig = ids.map(i => i && this._hass.states[i] ? this._hass.states[i].state : '').join('|');
       if (sig === this._sig) return;
       if (this._sig === '') this._build(w);
@@ -239,11 +260,11 @@
       if (F.gb) { F.gb.a.style.display = bg >= 1 ? 'none' : ''; F.bg.a.style.display = bg >= 1 ? '' : 'none'; }
       if (V.solar) V.solar.textContent = this._fmt(s);
       const both = (x, up, y, down, ok) => !ok ? 'n/a' : [[x, up], [y, down]].filter(p => p[0] >= 1).map(p => p[1] + ' ' + this._fmt(p[0])).join('\n') || '0 W';
-      if (V.grid) { V.grid.textContent = both(ge, '\u2190', gi, '\u2192', g); V.grid.parentNode.style.borderColor = ge > gi ? C.ret : C.grid; }
+      if (V.grid) { V.grid.textContent = both(ge, '\u2190', gi, '\u2192', g); this._ring(V.grid.parentNode, ge > gi ? [['Battery', flows.bg, C.bout], ['Solar', flows.sg, C.solar]] : [], ge > gi ? C.ret : C.grid); }
       if (V.battery) {
         const q = c.battery.state_of_charge && this._hass.states[c.battery.state_of_charge], soc = q ? parseFloat(q.state) : NaN;
         V.battery.textContent = both(bc, '\u2193', bd, '\u2191', b);
-        this._bn.style.borderColor = bd > bc ? C.bout : C.bin;
+        const tone = bd > bc ? C.bout : C.bin; this._bn.style.borderColor = tone; this._bn.style.setProperty('--tint', tone);
         if (isFinite(soc)) {
           if (!V.soc) { V.soc = el('span', '', this._bn); this._bn.insertBefore(V.soc, V.battery); }
           V.soc.textContent = Math.round(soc) + '%';
@@ -252,7 +273,7 @@
         }
       }
       V.home.textContent = this._fmt(h);
-      this._ring(flows);
+      this._ring(V.home.parentNode, [['Grid', flows.gh, C.grid], ['Battery', flows.bh, C.bout], ['Solar', flows.sh, C.solar]], C.grid);
       for (let i = this._rows.length - 1; i >= 0; i--) {
         const o = this._rows[i];
         if (o.other) continue;
@@ -265,6 +286,10 @@
         const pct = o.w !== null && h ? o.w / h * 100 : NaN;
         o.p.textContent = this._fmt(o.w) + (!o.up && this._z > 0.6 && pct >= 1 ? ' \u00b7 ' + Math.min(100, Math.round(pct)) + '%' : '');
         this._flow(o.f, pos(o.w));
+        // unplugged: only when the sensor says so and nothing is flowing
+        const cs = o.d.connected && this._hass.states[o.d.connected], out = !!cs && OFF.includes(String(cs.state).toLowerCase()) && !(o.w >= 1);
+        if (out) o.p.textContent = 'Unplugged';
+        o.f.a.style.strokeDasharray = out ? '3 4' : '';
         const z = !(o.w >= 1) ? 'add' : 'remove'; o.n.classList[z]('z'); o.t.classList[z]('z');
       });
     }
@@ -272,7 +297,7 @@
     static getStubConfig() { return { home: '', devices: [] }; }
     static getConfigForm() {
       const p = { entity: { filter: { device_class: 'power' } } };
-      const src = (name, extra) => ({ name: name, type: 'expandable', schema: [{ name: 'entity', selector: p }, { name: 'name', selector: { text: {} } }].concat(extra) });
+      const src = (name, extra) => ({ name: name, type: 'expandable', schema: [{ name: 'entity', selector: p }, { name: 'name', selector: { text: {} } }].concat(extra, { name: 'tap_action', selector: { ui_action: {} } }) });
       const dir = o => ({ name: 'positive', selector: { select: { mode: 'dropdown', options: o } } });
       return { schema: [
         { name: 'title', selector: { text: {} } }, { name: 'home', required: true, selector: p },
@@ -280,8 +305,9 @@
         src('battery', [dir(['charge', 'discharge']), { name: 'charge', selector: p }, { name: 'discharge', selector: p }, { name: 'state_of_charge', selector: { entity: { filter: { device_class: 'battery' } } } }]),
         { name: 'devices', selector: { object: { multiple: true, label_field: 'name', description_field: 'entity', fields: {
           name: { label: 'Name', selector: { text: {} } }, entity: { label: 'Power sensor', selector: p }, icon: { label: 'Icon', selector: { icon: {} } },
-          parent: { label: 'Parent device name (blank = Home)', selector: { text: {} } } } } } },
-        { name: 'untracked', default: true, selector: { boolean: {} } }, { name: 'animate', default: true, selector: { boolean: {} } },
+          parent: { label: 'Parent device name (blank = Home)', selector: { text: {} } }, connected: { label: 'Plugged-in sensor', selector: { entity: { filter: { domain: ['binary_sensor', 'input_boolean', 'switch', 'sensor'] } } } },
+          tap_action: { label: 'Tap action', selector: { ui_action: {} } } } } } },
+        { name: 'untracked', default: true, selector: { boolean: {} } }, { name: 'animate', default: true, selector: { boolean: {} } }, { name: 'fill', default: false, selector: { boolean: {} } },
         { name: 'max_power', default: 8000, selector: { number: { min: 100, max: 100000, step: 100, mode: 'box', unit_of_measurement: 'W' } } },
         { name: 'slowest', default: 1.5, selector: { number: { min: 0.1, max: 20, step: 0.1, mode: 'box', unit_of_measurement: 's' } } },
         { name: 'fastest', default: 0.375, selector: { number: { min: 0.1, max: 20, step: 'any', mode: 'box', unit_of_measurement: 's' } } }],

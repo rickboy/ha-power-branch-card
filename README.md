@@ -9,6 +9,8 @@ It follows your theme, light or dark: [light theme example](images/light.png).
 - Any number of devices, nested to any depth
 - An **Untracked** node for the load your devices don't explain
 - The Home circle's colours show how much of its power comes from solar, battery and grid
+- The Grid circle does the same for exports, split between solar and battery
+- Tap, hold and double-tap actions
 - One dot per line, and its speed shows how much power is flowing
 - Unused lines stay visible in grey
 - Set up in the visual editor or YAML
@@ -82,6 +84,7 @@ battery:
 | `untracked` | `true` | Show the load your devices don't explain |
 | `title` | none | Card title |
 | `animate` | `true` | Show moving dots. Set to `false` on slow devices. |
+| `fill` | `false` | Tint the inside of each circle |
 | `max_power` | `8000` | Watts at which dots reach full speed |
 | `slowest` | `1.5` | Seconds for a dot to travel its line near 0 W |
 | `fastest` | `0.375` | Seconds for a dot to travel its line at `max_power` or above |
@@ -95,8 +98,38 @@ battery:
 | `icon` | Any `mdi:` icon |
 | `color` | Any CSS colour. YAML only. |
 | `parent` | `name` of the device this one sits under. Leave out to branch from Home. |
+| `connected` | Sensor that says if the device is plugged in, such as a car charger's `binary_sensor`. When it's off and no power is flowing, the card shows **Unplugged** and a dashed line. |
+| `tap_action` | See [Actions](#actions) |
 
 Sensors can report W, kW or MW. Separate direction sensors should read zero or above, and they take priority if `entity` is also set.
+
+### Actions
+
+A tap opens the sensor's details. To change that, add `tap_action`, `hold_action` or `double_tap_action` to a device, `solar`, `grid` or `battery`. They work like the [actions on Home Assistant's own cards](https://www.home-assistant.io/dashboards/actions/). Hold and double-tap are YAML only.
+
+A power sensor can't be toggled, so add the `entity` to act on:
+
+```yaml
+devices:
+  - name: TV
+    entity: sensor.tv_power
+    tap_action:
+      action: toggle
+      entity: switch.tv
+      confirmation: true
+    hold_action:
+      action: more-info
+```
+
+For actions on Home, write it as an object:
+
+```yaml
+home:
+  entity: sensor.house_load
+  tap_action:
+    action: navigate
+    navigation_path: /energy
+```
 
 ## If the numbers look wrong
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+- While exporting, the Grid circle is coloured by how much comes from solar and how much from the battery. It was purple before.
+- Tap, hold and double-tap actions for every circle except Untracked.
+- Devices can show **Unplugged** with a dashed line, using a `connected` sensor.
+- New `fill: true` setting tints the circles.
+
 ## 1.2.0
 
 - Moving dots use much less CPU. They also stop on unused lines, when the card is off screen, and when you leave the dashboard.
