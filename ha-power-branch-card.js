@@ -1,5 +1,5 @@
 /*!
- * power-branch-card 1.1.0
+ * power-branch-card 1.2.0
  * Live power flow for Home Assistant with any number of devices branching off Home.
  * https://github.com/rickboy/ha-power-branch-card
  * MIT licence
@@ -14,13 +14,13 @@
   const LABELS = {
     title: 'Title', home: 'Total house load', solar: 'Solar', grid: 'Grid', battery: 'Battery', entity: 'Power sensor', name: 'Name',
     import: 'Or: import sensor', export: 'Export sensor', charge: 'Or: charging sensor', discharge: 'Discharging sensor',
-    positive: 'A positive reading means', state_of_charge: 'State of charge', devices: 'Devices', untracked: 'Show untracked power',
+    positive: 'A positive reading means', state_of_charge: 'State of charge', devices: 'Devices', untracked: 'Show untracked power', animate: 'Moving dots',
     max_power: 'Power at full dot speed', slowest: 'Dot trip time near zero power', fastest: 'Dot trip time at full speed'
   };
   const NS = 'http://www.w3.org/2000/svg', ROW = 46;
   const CSS = ':host{display:block}ha-card{padding:12px 12px 14px;overflow:hidden}.t{font-size:var(--ha-card-header-font-size,24px);padding:4px 4px 12px}' +
     '.w{position:relative}svg{position:absolute;inset:0;overflow:visible}path{fill:none;stroke-linecap:round}' +
-    '.b{stroke-width:1.2}.d{stroke-width:5.5}' +
+    '.b{stroke-width:1.2}.d{position:absolute;left:-3px;top:-3px;width:6px;height:6px;border-radius:50%;pointer-events:none}' +
     '.n{position:absolute;box-sizing:border-box;border:2px solid;border-radius:50%;background:var(--card-background-color,#1c1c1c);display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--primary-text-color);font-size:12px;line-height:1.25;cursor:pointer}' +
     '.n ha-icon{--mdc-icon-size:var(--i,22px)}.s ha-icon{--mdc-icon-size:18px}.h{border-width:4px}.n b{font-weight:500;white-space:pre;text-align:center}' +
     '.l{position:absolute;font-size:12px;color:var(--secondary-text-color);white-space:nowrap;text-align:center;width:90px}' +
@@ -66,8 +66,17 @@
     connectedCallback() {
       this._ro = this._ro || new ResizeObserver(() => this._draw());
       this._ro.observe(this);
+      this._io = this._io || new IntersectionObserver(es => this._show(es[es.length - 1].isIntersecting));
+      this._io.observe(this);
     }
-    disconnectedCallback() { if (this._ro) this._ro.disconnect(); }
+    disconnectedCallback() {
+      if (this._ro) { this._ro.disconnect(); this._io.disconnect(); }
+      this._show(false); // otherwise the dots keep running after the card has gone
+    }
+    _show(seen) {
+      this._seen = seen;
+      if (this._f) Object.values(this._f).concat(this._rows.map(o => o.f)).forEach(f => f && this._run(f));
+    }
     getCardSize() { return Math.ceil(this._height() / 50) + 1; }
     getGridOptions() { return { columns: 12, min_columns: 6 }; }
     _height() { return Math.max(300, (this._rows || []).length * ROW + 8); }
@@ -105,14 +114,25 @@
       return n;
     }
     _line(d, color) {
-      const mk = c => { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); p.setAttribute('class', c); p.style.stroke = color; this['_g' + c].appendChild(p); return p; };
-      const a = mk('b'), b = mk('d'), len = a.getTotalLength();
-      b.style.strokeDasharray = '0 ' + (len + 10); // zero-length dash + round cap = one dot
-      return { a: a, b: b, c: color, m: b.animate([{ strokeDashoffset: 0 }, { strokeDashoffset: -len }], { duration: 1000, iterations: Infinity }) };
+      const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); p.setAttribute('class', 'b'); p.style.stroke = color; this._gb.appendChild(p);
+      if (this._c.animate === false) return { a: p, c: color };
+      // The dot is its own element moved with transforms, so the graphics chip can animate it without redrawing the card.
+      const b = el('div', 'd', this._dots), len = p.getTotalLength(), n = Math.max(1, Math.ceil(len / 3)), at = i => p.getPointAtLength(len * i / n), pts = [];
+      b.style.background = color;
+      for (let i = 0; i <= n; i++) {
+        const q = at(i), u = pts[pts.length - 1], v = pts[pts.length - 2];
+        // drop points on a straight run, only corners need more than their ends
+        if (v && Math.abs((u.x - v.x) * (q.y - v.y) - (u.y - v.y) * (q.x - v.x)) < 0.01) pts.pop();
+        pts.push({ x: q.x, y: q.y, i: i });
+      }
+      const m = b.animate(pts.map(q => ({ offset: q.i / n, transform: 'translate(' + q.x.toFixed(2) + 'px,' + q.y.toFixed(2) + 'px)' })), { duration: 1000, iterations: Infinity });
+      m.pause(); this._all.push(m); b.style.visibility = 'hidden';
+      return { a: p, b: b, c: color, m: m };
     }
     _build(w) {
       const c = this._c, H = this._height(), m = H / 2, z = this._z = Math.min(1, Math.max(0, (w - 340) / 110)), R = this._R = 31 + 5 * z, r = 15 + 2 * z, IND = 27 + 2 * z;
       if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
+      (this._all || []).forEach(m => m.cancel()); this._all = []; // dots from the previous layout
       const root = this.shadowRoot; root.textContent = '';
       el('style', '', root).textContent = CSS;
       const card = el('ha-card', '', root);
@@ -120,7 +140,7 @@
       const wrap = this._wrap = el('div', 'w', card); wrap.style.height = H + 'px';
       if (this._k < 1) wrap.style.cssText += ';width:' + w + 'px;transform-origin:0 0;transform:scale(' + this._k + ');margin-bottom:' + H * (this._k - 1) + 'px';
       this._svg = document.createElementNS(NS, 'svg'); this._svg.setAttribute('width', '100%'); this._svg.setAttribute('height', H); wrap.appendChild(this._svg);
-      for (const g of ['b', 'd']) this._svg.appendChild(this['_g' + g] = document.createElementNS(NS, 'g')); // lines, then dots on top
+      this._svg.appendChild(this._gb = document.createElementNS(NS, 'g')); this._dots = el('div', '', wrap); // lines, then dots, then circles
       const st = 64 + 24 * z, x0 = R + 2, x1 = c.grid ? x0 + st : x0, x2 = c.grid || c.solar || c.battery ? x1 + (c.solar || c.battery ? st : 0) : x0;
       const X = { g: x0, s: x1, h: x2 }, lx = X.h + R + r + 26 + 20 * z, ys = m - 98, yb = m + 98;
       const solar = c.solar, grid = c.grid, bat = c.battery, F = this._f = {}, V = this._v = {};
@@ -149,7 +169,7 @@
         const u = o.up, ex = o.x - r + 1, hx = X.h + q, t = (hx + ex) / 2;
         o.f = this._line(this._path(u ? [[u.x, u.y + r - 1], [u.x, o.y], [ex, o.y]] : [[hx, m], [t, m], [t, o.y], [ex, o.y]]), o.d.color);
         o.f.low = o.other;
-        o.f.m.currentTime = (o.y - top) / ROW * 370 % 1000; // stagger dots on the shared stretch
+        if (o.f.m) o.f.m.currentTime = (o.y - top) / ROW * 370 % 1000; // stagger dots on the shared stretch
       });
       if (solar) big('solar', S[0], S[1], C.solar, 'mdi:solar-power', solar, 'Solar', ys - R - 18);
       if (grid) big('grid', G[0], G[1], C.grid, 'mdi:transmission-tower', Object.assign({}, grid, { entity: grid.import || grid.export || grid.entity }), 'Grid', m + R + 3);
@@ -172,14 +192,22 @@
       }
       return d + 'L' + p[p.length - 1];
     }
+    // Dots only run while their line is in use and the card is on screen.
+    _run(f) {
+      const go = !!(f.on && this._seen !== false);
+      if (f.m && f.go !== go) { f.go = go; if (go) f.m.play(); else f.m.pause(); }
+    }
     _flow(f, w) {
       if (!f) return;
       const on = w >= 1;
       if (f.on !== on) { f.on = on; if (on && !f.low) this._gb.appendChild(f.a); else this._gb.prepend(f.a); }
       f.a.style.stroke = on ? f.c : 'var(--secondary-text-color)'; f.a.style.opacity = on ? 1 : 0.35;
-      f.b.style.visibility = on ? '' : 'hidden';
+      if (!f.m) return;
       // seconds per trip run from slowest (near 0 W) to fastest (max_power and above); changing the rate keeps the dot's position
-      if (on) f.m.updatePlaybackRate(1 / (this._slow - (this._slow - this._fast) * Math.min(1, w / this._max)));
+      const rate = 1 / (this._slow - (this._slow - this._fast) * Math.min(1, w / this._max));
+      if (on && Math.abs(rate / (f.rate || 1e9) - 1) > 0.01) { f.rate = rate; f.m.updatePlaybackRate(rate); }
+      if (f.live !== on) { f.live = on; f.b.style.visibility = on ? '' : 'hidden'; }
+      this._run(f);
     }
     // Colours the home circle by where its power comes from: clockwise from 3 o'clock, grid, battery, solar.
     _ring(f) {
@@ -253,7 +281,7 @@
         { name: 'devices', selector: { object: { multiple: true, label_field: 'name', description_field: 'entity', fields: {
           name: { label: 'Name', selector: { text: {} } }, entity: { label: 'Power sensor', selector: p }, icon: { label: 'Icon', selector: { icon: {} } },
           parent: { label: 'Parent device name (blank = Home)', selector: { text: {} } } } } } },
-        { name: 'untracked', default: true, selector: { boolean: {} } },
+        { name: 'untracked', default: true, selector: { boolean: {} } }, { name: 'animate', default: true, selector: { boolean: {} } },
         { name: 'max_power', default: 8000, selector: { number: { min: 100, max: 100000, step: 100, mode: 'box', unit_of_measurement: 'W' } } },
         { name: 'slowest', default: 1.5, selector: { number: { min: 0.1, max: 20, step: 0.1, mode: 'box', unit_of_measurement: 's' } } },
         { name: 'fastest', default: 0.375, selector: { number: { min: 0.1, max: 20, step: 'any', mode: 'box', unit_of_measurement: 's' } } }],

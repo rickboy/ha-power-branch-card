@@ -81,6 +81,7 @@ battery:
 | `devices` | none | List of devices, see below |
 | `untracked` | `true` | Show the load your devices don't explain |
 | `title` | none | Card title |
+| `animate` | `true` | Show moving dots. Set to `false` on slow devices. |
 | `max_power` | `8000` | Watts at which dots reach full speed |
 | `slowest` | `1.5` | Seconds for a dot to travel its line near 0 W |
 | `fastest` | `0.375` | Seconds for a dot to travel its line at `max_power` or above |

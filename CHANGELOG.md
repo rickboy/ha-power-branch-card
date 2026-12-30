@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0
+
+- Moving dots use much less CPU. They also stop on unused lines, when the card is off screen, and when you leave the dashboard.
+- New `animate: false` setting turns the dots off.
+
 ## 1.1.0
 
 - Grid and battery can use separate sensors for each direction: `import` and `export`, `charge` and `discharge`.
