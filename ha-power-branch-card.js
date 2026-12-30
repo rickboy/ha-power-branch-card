@@ -181,6 +181,16 @@
       // seconds per trip run from slowest (near 0 W) to fastest (max_power and above); changing the rate keeps the dot's position
       if (on) f.m.updatePlaybackRate(1 / (this._slow - (this._slow - this._fast) * Math.min(1, w / this._max)));
     }
+    // Colours the home circle by where its power comes from: clockwise from 3 o'clock, grid, battery, solar.
+    _ring(f) {
+      const n = this._v.home.parentNode, total = f.gh + f.bh + f.sh, parts = [['Grid', f.gh, C.grid], ['Battery', f.bh, C.bout], ['Solar', f.sh, C.solar]];
+      let at = 0;
+      const stops = total > 0 ? parts.map(p => { const from = at; at += p[1] / total * 100; return p[2] + ' ' + from + '% ' + at + '%'; }) : [C.grid + ' 0% 100%'];
+      const face = 'var(--card-background-color,#1c1c1c)';
+      n.style.borderColor = 'transparent';
+      n.style.background = 'linear-gradient(' + face + ',' + face + ') padding-box,conic-gradient(from 90deg,' + stops.join(',') + ') border-box';
+      n.title = total > 0 ? parts.filter(p => p[1] > 0).map(p => p[0] + ' ' + Math.round(p[1] / total * 100) + '%').join(', ') : '';
+    }
     _draw() {
       if (!this._hass || !this._c || !this.isConnected) return;
       const room = (this.clientWidth || 420) - 24, w = Math.max(340, room); // below 340px, shrink the drawing to fit
@@ -214,6 +224,7 @@
         }
       }
       V.home.textContent = this._fmt(h);
+      this._ring(flows);
       for (let i = this._rows.length - 1; i >= 0; i--) {
         const o = this._rows[i];
         if (o.other) continue;

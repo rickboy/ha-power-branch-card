@@ -8,6 +8,7 @@ It follows your theme, light or dark: [light theme example](images/light.png).
 
 - Any number of devices, nested to any depth
 - An **Untracked** node for the load your devices don't explain
+- The Home circle's colours show how much of its power comes from solar, battery and grid
 - One dot per line, and its speed shows how much power is flowing
 - Unused lines stay visible in grey
 - Set up in the visual editor or YAML
