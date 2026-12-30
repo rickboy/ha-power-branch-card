@@ -15,7 +15,7 @@
 <!-- Runs the card with made-up data, no Home Assistant needed. Add ?light for the light theme. -->
 <main></main>
 <script>
-  const GLYPHS = {"solar-power": "F0A72", "transmission-tower": "F0D3E", "home": "F02DC", "help": "F02D6", "television": "F0502", "washing-machine": "F072A", "car-electric": "F0B6C", "air-conditioner": "F001B", "fridge": "F0290", "desktop-tower-monitor": "F0AAB", "monitor": "F0379", "power-socket-au": "F0905", "battery": "F0079", "battery-outline": "F008E", "battery-high": "F12A3", "battery-10": "F007A", "battery-20": "F007B", "battery-30": "F007C", "battery-40": "F007D", "battery-50": "F007E", "battery-60": "F007F", "battery-70": "F0080", "battery-80": "F0081", "battery-90": "F0082", "hot-tub": "F0828", "water-boiler": "F0F92", "sofa": "F04B9"};
+  const GLYPHS = {"solar-panel": "F0D9B", "solar-power": "F0A72", "transmission-tower": "F0D3E", "home": "F02DC", "help": "F02D6", "television": "F0502", "washing-machine": "F072A", "car-electric": "F0B6C", "air-conditioner": "F001B", "fridge": "F0290", "desktop-tower-monitor": "F0AAB", "monitor": "F0379", "power-socket-au": "F0905", "battery": "F0079", "battery-outline": "F008E", "battery-high": "F12A3", "battery-10": "F007A", "battery-20": "F007B", "battery-30": "F007C", "battery-40": "F007D", "battery-50": "F007E", "battery-60": "F007F", "battery-70": "F0080", "battery-80": "F0081", "battery-90": "F0082", "hot-tub": "F0828", "water-boiler": "F0F92", "sofa": "F04B9"};
   customElements.define('ha-card', class extends HTMLElement {
     connectedCallback() { this.style.cssText = 'display:block;background:var(--card-background-color);border-radius:12px;border:1px solid rgba(128,128,128,.25)'; }
   });
@@ -47,6 +47,8 @@
   add({ title: 'Day', ...sources, devices }, day);
   add({ title: 'Night', ...sources, devices }, night);
   add({ title: 'Grid only', home: 'load', grid: { entity: 'load' }, devices: devices.slice(0, 3) }, day);
+  add({ title: 'Several solar arrays', ...sources, solar: { sources: [{ name: 'North', entity: 'north' }, { name: 'East', entity: 'east' }, { name: 'West', entity: 'west' }] }, devices: devices.slice(0, 5) },
+    { ...day, north: s(4.2, 'kW'), east: s(2.6, 'kW'), west: s(1.3, 'kW') });
 </script>
 </body>
 </html>

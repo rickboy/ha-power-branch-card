@@ -7,6 +7,7 @@ A live power flow card for Home Assistant with no limit on the number of devices
 It follows your theme, light or dark: [light theme example](images/light.png).
 
 - Any number of devices, nested to any depth
+- Several solar arrays, each with its own circle
 - An **Untracked** node for the load your devices don't explain
 - The Home circle's colours show how much of its power comes from solar, battery and grid
 - The Grid circle does the same for exports, split between solar and battery
@@ -70,17 +71,32 @@ battery:
   state_of_charge: sensor.battery_level
 ```
 
+If you have more than one solar array, list them. Each gets a circle above Solar:
+
+```yaml
+solar:
+  sources:
+    - name: North
+      entity: sensor.north_roof_power
+    - name: West
+      entity: sensor.west_roof_power
+```
+
+![Three solar arrays above the Solar circle](images/arrays.png)
+
 ## Options
 
 | Option | Default | Description |
 |---|---|---|
 | `home` | required | Sensor for total house load |
-| `solar` | none | `entity`, plus optional `name` and `icon` |
-| `grid` | none | One signed sensor as `entity`, or separate `import` and `export` sensors. Plus optional `name` and `icon`. |
+| `solar` | none | One sensor as `entity`, or a list of arrays as `sources`. Plus optional `name`, `icon` and `color`. |
+| `solar.sources` | none | Each array takes `entity`, plus optional `name`, `icon`, `color` and [actions](#actions). Solar shows their total, or the `entity` reading if you set both. |
+| `grid` | none | One signed sensor as `entity`, or separate `import` and `export` sensors. Plus optional `name`, `icon` and `color`. |
 | `grid.positive` | `import` | For `entity` only: what a positive reading means, `import` or `export` |
-| `battery` | none | One signed sensor as `entity`, or separate `charge` and `discharge` sensors. Plus optional `state_of_charge`, `name` and `icon`. |
+| `battery` | none | One signed sensor as `entity`, or separate `charge` and `discharge` sensors. Plus optional `state_of_charge`, `name`, `icon` and `color`. |
 | `battery.positive` | `charge` | For `entity` only: what a positive reading means, `charge` or `discharge` |
 | `devices` | none | List of devices, see below |
+| `home_color` | none | Colour for the Home circle, instead of the split ring |
 | `untracked` | `true` | Show the load your devices don't explain |
 | `title` | none | Card title |
 | `animate` | `true` | Show moving dots. Set to `false` on slow devices. |
@@ -96,12 +112,27 @@ battery:
 | `entity` | Power sensor. Optional if the device has children. |
 | `name` | Label. Defaults to the sensor's name. Needed if other devices use this one as a parent. |
 | `icon` | Any `mdi:` icon |
-| `color` | Any CSS colour. YAML only. |
+| `color` | See [Colours](#colours) |
 | `parent` | `name` of the device this one sits under. Leave out to branch from Home. |
 | `connected` | Sensor that says if the device is plugged in, such as a car charger's `binary_sensor`. When it's off and no power is flowing, the card shows **Unplugged** and a dashed line. |
 | `tap_action` | See [Actions](#actions) |
 
 Sensors can report W, kW or MW. Separate direction sensors should read zero or above, and they take priority if `entity` is also set.
+
+### Colours
+
+Set `color` on `solar`, `grid`, `battery`, a device or a solar array, and `home_color` for Home. You can pick one in the visual editor. In YAML, use a Home Assistant colour name such as `teal`, any CSS colour, or `[r, g, b]`. Put hex colours in quotes:
+
+```yaml
+home_color: teal
+grid:
+  entity: sensor.grid_power
+  color: "#e91e63"
+```
+
+- A colour on Home or Grid replaces the split ring. Hover over the circle to still see the percentages.
+- A colour on Battery is used for both charging and discharging.
+- The colour of Solar, Grid or Battery is also used for its line to Home and its share of the split rings.
 
 ### Actions
 

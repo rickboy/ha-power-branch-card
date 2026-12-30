@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.0
+
+- Several solar arrays: list them under `solar.sources` and each gets its own circle and line above Solar.
+- Choose your own colour for any circle except Untracked, in the visual editor or with `color`. A chosen colour replaces the split ring on Home or Grid.
+
 ## 1.3.0
 
 - While exporting, the Grid circle is coloured by how much comes from solar and how much from the battery. It was purple before.

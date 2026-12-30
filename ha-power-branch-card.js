@@ -1,11 +1,12 @@
 /*!
- * power-branch-card 1.3.0
+ * power-branch-card 1.4.0
  * Live power flow for Home Assistant with any number of devices branching off Home.
  * https://github.com/rickboy/ha-power-branch-card
  * MIT licence
  */
 (function () {
   const PAL = ['#d4c94a', '#c2509f', '#9b59b6', '#4fc3b8', '#5b9bd5', '#e08a4f', '#7cb342', '#e57373', '#7986cb', '#4db6ac'];
+  const SUN = ['#ffb74d', '#ffd54f', '#ff8a65', '#ffe082', '#ffa726', '#ffab91'];
   const C = {
     solar: 'var(--energy-solar-color,#ff9800)', grid: 'var(--energy-grid-consumption-color,#488fc2)',
     ret: 'var(--energy-grid-return-color,#8353d1)', bin: 'var(--energy-battery-in-color,#f06292)',
@@ -14,18 +15,27 @@
   const LABELS = {
     title: 'Title', home: 'Total house load', solar: 'Solar', grid: 'Grid', battery: 'Battery', entity: 'Power sensor', name: 'Name',
     import: 'Or: import sensor', export: 'Export sensor', charge: 'Or: charging sensor', discharge: 'Discharging sensor',
-    positive: 'A positive reading means', state_of_charge: 'State of charge', devices: 'Devices', untracked: 'Show untracked power', animate: 'Moving dots', fill: 'Fill circles with colour', tap_action: 'Tap action',
+    positive: 'A positive reading means', state_of_charge: 'State of charge', devices: 'Devices', untracked: 'Show untracked power', animate: 'Moving dots', fill: 'Fill circles with colour', tap_action: 'Tap action', sources: 'Arrays (shown above Solar)', color: 'Colour', home_color: 'Home circle colour',
     max_power: 'Power at full dot speed', slowest: 'Dot trip time near zero power', fastest: 'Dot trip time at full speed'
   };
   const NS = 'http://www.w3.org/2000/svg', ROW = 46;
-  const CSS = ':host{display:block}ha-card{padding:12px 12px 14px;overflow:hidden}.t{font-size:var(--ha-card-header-font-size,24px);padding:4px 4px 12px}' +
+  const STYLE = ':host{display:block}ha-card{padding:12px 12px 14px;overflow:hidden}.t{font-size:var(--ha-card-header-font-size,24px);padding:4px 4px 12px}' +
     '.w{position:relative}svg{position:absolute;inset:0;overflow:visible}path{fill:none;stroke-linecap:round}' +
     '.b{stroke-width:1.2}.d{position:absolute;left:-3px;top:-3px;width:6px;height:6px;border-radius:50%;pointer-events:none}' +
     '.n{position:absolute;box-sizing:border-box;border:2px solid;border-radius:50%;background:var(--card-background-color,#1c1c1c);display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--primary-text-color);font-size:12px;line-height:1.25;cursor:pointer}' +
     '.n ha-icon{--mdc-icon-size:var(--i,22px)}.s ha-icon{--mdc-icon-size:18px}.h{border-width:4px}.f .n{isolation:isolate}.f .n::before{content:"";position:absolute;inset:0;border-radius:50%;background:var(--tint);opacity:.2;z-index:-1}.n b{font-weight:500;white-space:pre;text-align:center}' +
     '.l{position:absolute;font-size:12px;color:var(--secondary-text-color);white-space:nowrap;text-align:center;width:90px}' +
     '.k{position:absolute;right:0;font-size:13px;line-height:17px;cursor:pointer;color:var(--primary-text-color)}.k span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.k .p{color:var(--secondary-text-color);font-variant-numeric:tabular-nums}' +
+    '.q{position:absolute;font-size:12px;line-height:15px;text-align:center;cursor:pointer;color:var(--primary-text-color)}.q span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.q .p{color:var(--secondary-text-color);font-variant-numeric:tabular-nums}' +
     '.z{opacity:.5}:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}@media(prefers-reduced-motion:reduce){.d{display:none}}';
+  // Home Assistant's colour picker gives names such as 'deep-purple', which live in theme variables. YAML can also use any CSS colour or [r, g, b].
+  const NAMES = 'primary accent red pink purple deep-purple indigo blue light-blue cyan teal green light-green lime yellow amber orange deep-orange brown light-grey grey dark-grey blue-grey black white disabled'.split(' ');
+  const colour = v => {
+    if (v === undefined || v === null || v === '' || v === 'none' || v === 'default') return undefined;
+    const x = Array.isArray(v) ? 'rgb(' + v.join(',') + ')' : NAMES.includes(v) ? 'var(--' + v + '-color' + (v.includes('-') || v === 'primary' || v === 'accent' || v === 'disabled' ? '' : ',' + v) + ')' : String(v);
+    if (!CSS.supports('color', x)) throw new Error('"' + v + '" is not a colour');
+    return x;
+  };
   const el = (t, c, p) => { const e = document.createElement(t); if (c) e.className = c; if (p) p.appendChild(e); return e; };
 
   // Works out how much each source sends where, from totals in watts. Same order as Home Assistant's Energy dashboard:
@@ -44,7 +54,7 @@
   class PowerBranchCard extends HTMLElement {
     setConfig(c) {
       if (!c.home) throw new Error('home: set the entity for total house load');
-      const list = (c.devices || []).map((d, i) => Object.assign({ color: PAL[i % PAL.length] }, typeof d === 'string' ? { entity: d } : d));
+      const list = (c.devices || []).map((d, i) => { const o = Object.assign({}, typeof d === 'string' ? { entity: d } : d); o.color = colour(o.color) || PAL[i % PAL.length]; return o; });
       list.forEach(d => {
         if (d.parent && !list.some(p => p !== d && p.name === d.parent)) throw new Error('No device named "' + d.parent + '" to use as parent');
         if (!d.entity && !list.some(k => k.parent && k.parent === d.name)) throw new Error('Device "' + (d.name || '?') + '" needs an entity, or children');
@@ -59,8 +69,14 @@
       walk('', 0);
       if (this._rows.length < list.length) throw new Error('Device parents form a loop');
       if (c.untracked !== false) this._rows.push({ d: { name: 'Untracked', icon: 'mdi:help', color: C.other }, depth: 0, other: true });
+      const arrays = ((c.solar && c.solar.sources) || []).map((d, i) => { const o = Object.assign({}, typeof d === 'string' ? { entity: d } : d); o.color = colour(o.color) || SUN[i % SUN.length]; return o; });
+      arrays.forEach(d => { if (!d.entity) throw new Error('Solar source "' + (d.name || '?') + '" needs an entity'); });
+      this._src = arrays.map(d => ({ d: d }));
       const used = (o, keys) => (o && keys.some(k => o[k]) ? o : undefined);
-      this._c = Object.assign({}, c, { solar: used(c.solar, ['entity']), grid: used(c.grid, ['entity', 'import', 'export']), battery: used(c.battery, ['entity', 'charge', 'discharge']) });
+      this._c = Object.assign({}, c, { solar: arrays.length ? c.solar : used(c.solar, ['entity']), grid: used(c.grid, ['entity', 'import', 'export']), battery: used(c.battery, ['entity', 'charge', 'discharge']) });
+      // A colour set on a circle replaces its split ring. It also follows that source's line to Home and its share of other rings.
+      const own = this._own = { solar: colour(c.solar && c.solar.color), grid: colour(c.grid && c.grid.color), battery: colour(c.battery && c.battery.color), home: colour(c.home_color || c.home.color) };
+      this._pal = Object.assign({}, C, own.solar && { solar: own.solar }, own.grid && { grid: own.grid }, own.battery && { bout: own.battery });
       this._sig = ''; this._w = 0;
       if (this._hass) this._draw();
     }
@@ -77,9 +93,9 @@
     }
     _show(seen) {
       this._seen = seen;
-      if (this._f) Object.values(this._f).concat(this._rows.map(o => o.f)).forEach(f => f && this._run(f));
+      if (this._f) Object.values(this._f).concat(this._rows.map(o => o.f), this._src.map(o => o.f)).forEach(f => f && this._run(f));
     }
-    getCardSize() { return Math.ceil(this._height() / 50) + 1; }
+    getCardSize() { return Math.ceil((this._height() + (this._src && this._src.length ? 76 : 0)) / 50) + 1; }
     getGridOptions() { return { columns: 12, min_columns: 6 }; }
     _height() { return Math.max(300, (this._rows || []).length * ROW + 8); }
 
@@ -151,24 +167,28 @@
       return { a: p, b: b, c: color, m: m };
     }
     _build(w) {
-      const c = this._c, H = this._height(), m = H / 2, z = this._z = Math.min(1, Math.max(0, (w - 340) / 110)), R = this._R = 31 + 5 * z, r = 15 + 2 * z, IND = 27 + 2 * z;
+      const C = this._pal, own = this._own, c = this._c, z = this._z = Math.min(1, Math.max(0, (w - 340) / 110)), R = this._R = 31 + 5 * z, r = 15 + 2 * z, IND = 27 + 2 * z;
       if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
+      const st = 64 + 24 * z, x0 = R + 2, x1 = c.grid ? x0 + st : x0, x2 = c.grid || c.solar || c.battery ? x1 + (c.solar || c.battery ? st : 0) : x0;
+      const X = { g: x0, s: x1, h: x2 }, lx = X.h + R + r + 26 + 20 * z;
+      // Solar arrays sit in a row above Solar. They use spare height if they fit beside the devices, otherwise the card grows.
+      const base = this._height(), src = this._src, ns = src.length, gap = ns > 1 ? Math.min(62 + 10 * z, (w - 60) / (ns - 1)) : 0, span = gap * (ns - 1);
+      const left = Math.max(30, Math.min(X.s - span / 2, w - 30 - span)), beside = left + span + 34 < lx - r - 14;
+      const spare = base / 2 - 98 - R, band = !ns ? 0 : beside ? Math.max(0, 94 - spare) : 88, H = base + band, m = band + base / 2, ys = m - 98, yb = m + 98;
       (this._all || []).forEach(m => m.cancel()); this._all = []; // dots from the previous layout
       const root = this.shadowRoot; root.textContent = '';
-      el('style', '', root).textContent = CSS;
+      el('style', '', root).textContent = STYLE;
       const card = el('ha-card', '', root);
       if (c.title) el('div', 't', card).textContent = c.title;
       const wrap = this._wrap = el('div', c.fill ? 'w f' : 'w', card); wrap.style.height = H + 'px';
       if (this._k < 1) wrap.style.cssText += ';width:' + w + 'px;transform-origin:0 0;transform:scale(' + this._k + ');margin-bottom:' + H * (this._k - 1) + 'px';
       this._svg = document.createElementNS(NS, 'svg'); this._svg.setAttribute('width', '100%'); this._svg.setAttribute('height', H); wrap.appendChild(this._svg);
       this._svg.appendChild(this._gb = document.createElementNS(NS, 'g')); this._dots = el('div', '', wrap); // lines, then dots, then circles
-      const st = 64 + 24 * z, x0 = R + 2, x1 = c.grid ? x0 + st : x0, x2 = c.grid || c.solar || c.battery ? x1 + (c.solar || c.battery ? st : 0) : x0;
-      const X = { g: x0, s: x1, h: x2 }, lx = X.h + R + r + 26 + 20 * z, ys = m - 98, yb = m + 98;
       const solar = c.solar, grid = c.grid, bat = c.battery, F = this._f = {}, V = this._v = {};
-      const big = (key, x, y, color, icon, conf, name, ly) => {
+      const big = (key, x, y, color, icon, conf, name, ly, side) => {
         const n = this._node(x, y, R, color, conf.icon || icon, conf, key === 'home' ? 'h' : '');
         V[key] = el('b', '', n);
-        const l = el('div', 'l', wrap); l.textContent = conf.name || name; l.style.cssText = 'left:' + (x - 45) + 'px;top:' + ly + 'px';
+        const l = el('div', 'l', wrap); l.textContent = conf.name || name; l.style.cssText = side ? 'left:0;width:' + Math.max(0, x - R - 6) + 'px;text-align:right;overflow:hidden;text-overflow:ellipsis;top:' + (y - 9) + 'px' : 'left:' + (x - 45) + 'px;top:' + ly + 'px';
         return n;
       };
       const S = [X.s, ys], G = [X.g, m], B = [X.s, yb];
@@ -184,6 +204,12 @@
         add('gb', pts, C.grid); add('bg', pts.slice().reverse(), C.ret);
       }
       if (bat) add('bh', [[xr, yb - e], [xr, yd], [X.h - e, yd]], C.bout);
+      src.forEach((o, i) => {
+        o.x = left + i * gap; o.y = beside ? ys - R - 43 : 51;
+        const bus = o.y + r + 15, pts = Math.abs(o.x - X.s) < 1 ? [[X.s, o.y + r - 1], [X.s, ys - q]] : [[o.x, o.y + r - 1], [o.x, bus], [X.s, bus], [X.s, ys - q]];
+        o.f = this._line(this._path(pts), o.d.color);
+        if (o.f.m) o.f.m.currentTime = i * 370 % 1000;
+      });
       const top = m - this._rows.length * ROW / 2 + ROW / 2;
       this._rows.forEach((o, i) => { o.x = lx + o.depth * IND; o.y = top + i * ROW; });
       this._rows.forEach(o => {
@@ -192,10 +218,17 @@
         o.f.low = o.other;
         if (o.f.m) o.f.m.currentTime = (o.y - top) / ROW * 370 % 1000; // stagger dots on the shared stretch
       });
-      if (solar) big('solar', S[0], S[1], C.solar, 'mdi:solar-power', solar, 'Solar', ys - R - 18);
-      if (grid) big('grid', G[0], G[1], C.grid, 'mdi:transmission-tower', Object.assign({}, grid, { entity: grid.import || grid.export || grid.entity }), 'Grid', m + R + 3);
-      if (bat) { this._bn = big('battery', B[0], B[1], C.bin, 'mdi:battery-high', Object.assign({}, bat, { entity: bat.charge || bat.discharge || bat.entity }), 'Battery', yb + R + 3); if (z < 0.6) { this._bn.style.fontSize = '10.5px'; this._bn.style.setProperty('--i', '18px'); } }
-      big('home', X.h, m, C.solar, 'mdi:home', c.home.entity ? c.home : { entity: c.home }, 'Home', m + R + 3);
+      if (solar) big('solar', S[0], S[1], C.solar, 'mdi:solar-power', solar, 'Solar', ys - R - 18, ns);
+      if (grid) big('grid', G[0], G[1], own.grid || C.grid, 'mdi:transmission-tower', Object.assign({}, grid, { entity: grid.import || grid.export || grid.entity }), 'Grid', m + R + 3);
+      if (bat) { this._bn = big('battery', B[0], B[1], own.battery || C.bin, 'mdi:battery-high', Object.assign({}, bat, { entity: bat.charge || bat.discharge || bat.entity }), 'Battery', yb + R + 3); if (z < 0.6) { this._bn.style.fontSize = '10.5px'; this._bn.style.setProperty('--i', '18px'); } }
+      big('home', X.h, m, own.home || C.solar, 'mdi:home', c.home.entity ? c.home : { entity: c.home }, 'Home', m + R + 3);
+      src.forEach(o => {
+        const st = this._hass.states[o.d.entity], wide = Math.min(90, (gap || 90) - 3);
+        o.n = this._node(o.x, o.y, r, o.d.color, o.d.icon || 'mdi:solar-panel', o.d, 's');
+        o.t = el('div', 'q', wrap); o.t.style.cssText = 'left:' + (o.x - wide / 2) + 'px;width:' + wide + 'px;top:' + (o.y - r - 33) + 'px';
+        const a = el('span', '', o.t); a.textContent = a.title = o.d.name || (st && st.attributes.friendly_name) || o.d.entity; o.p = el('span', 'p', o.t);
+        this._tap(o.t, o.d); o.t.removeAttribute('tabindex');
+      });
       this._rows.forEach(o => {
         const st = o.d.entity && this._hass.states[o.d.entity], nm = o.d.name || (st && st.attributes.friendly_name) || o.d.entity;
         o.n = this._node(o.x, o.y, r, o.d.color, o.d.icon || (st && st.attributes.icon) || 'mdi:power-socket-au', o.d, 's');
@@ -231,40 +264,48 @@
       this._run(f);
     }
     // Colours a circle by its shares: clockwise from 3 o'clock, in the order given. plain is used when there is nothing to share out.
-    _ring(n, parts, plain) {
+    // solid is a colour the user chose, shown instead of the shares.
+    _ring(n, parts, plain, solid) {
       const used = parts.filter(p => p[1] > 0), total = used.reduce((a, p) => a + p[1], 0), face = 'var(--card-background-color,#1c1c1c)';
       let at = 0;
-      const stops = total > 0 ? used.map(p => { const from = at; at += p[1] / total * 100; return p[2] + ' ' + from + '% ' + at + '%'; }) : [plain + ' 0% 100%'];
+      const stops = solid ? [solid + ' 0% 100%'] : total > 0 ? used.map(p => { const from = at; at += p[1] / total * 100; return p[2] + ' ' + from + '% ' + at + '%'; }) : [plain + ' 0% 100%'];
       n.style.borderColor = 'transparent';
       n.style.background = 'linear-gradient(' + face + ',' + face + ') padding-box,conic-gradient(from 90deg,' + stops.join(',') + ') border-box';
-      n.style.setProperty('--tint', total > 0 ? used.reduce((a, p) => (p[1] > a[1] ? p : a))[2] : plain);
+      n.style.setProperty('--tint', solid ? solid : total > 0 ? used.reduce((a, p) => (p[1] > a[1] ? p : a))[2] : plain);
       n.title = used.map(p => p[0] + ' ' + Math.round(p[1] / total * 100) + '%').join(', ');
     }
     _draw() {
+      const C = this._pal, own = this._own;
       if (!this._hass || !this._c || !this.isConnected) return;
-      const room = (this.clientWidth || 420) - 24, w = Math.max(340, room); // below 340px, shrink the drawing to fit
+      const room = (this.clientWidth || 420) - 24, w = Math.max(340, room, 60 + 40 * (this._src.length - 1)); // if there isn't room, shrink the drawing to fit
       if (room !== this._w) { this._w = room; this._k = room / w; this._sig = ''; }
       const c = this._c, home = c.home.entity || c.home;
       const gc = c.grid || {}, bt = c.battery || {};
-      const ids = [home, c.solar && c.solar.entity, gc.entity, gc.import, gc.export, bt.entity, bt.charge, bt.discharge, bt.state_of_charge].concat(this._rows.map(o => o.d.entity), this._rows.map(o => o.d.connected));
+      const ids = [home, c.solar && c.solar.entity, gc.entity, gc.import, gc.export, bt.entity, bt.charge, bt.discharge, bt.state_of_charge].concat(this._rows.map(o => o.d.entity), this._rows.map(o => o.d.connected), this._src.map(o => o.d.entity));
       const sig = ids.map(i => i && this._hass.states[i] ? this._hass.states[i].state : '').join('|');
       if (sig === this._sig) return;
       if (this._sig === '') this._build(w);
       this._sig = sig;
       const pos = v => Math.max(0, v || 0), V = this._v, F = this._f;
-      const s = c.solar ? this._watts(c.solar.entity) : 0;
+      this._src.forEach(o => { o.w = this._watts(o.d.entity); });
+      const known = this._src.filter(o => o.w !== null);
+      const s = !c.solar ? 0 : c.solar.entity ? this._watts(c.solar.entity) : known.length ? known.reduce((a, o) => a + pos(o.w), 0) : null;
       const g = this._pair(c.grid, 'import', 'export', gc.positive === 'export'), b = this._pair(c.battery, 'discharge', 'charge', bt.positive !== 'discharge');
       const h = this._watts(home), [gi, ge] = g || [0, 0], [bd, bc] = b || [0, 0];
       const flows = split(pos(s), gi, ge, bc, bd), bg = flows.bg;
       Object.keys(flows).forEach(k => this._flow(F[k], flows[k]));
       if (F.gb) { F.gb.a.style.display = bg >= 1 ? 'none' : ''; F.bg.a.style.display = bg >= 1 ? '' : 'none'; }
       if (V.solar) V.solar.textContent = this._fmt(s);
+      this._src.forEach(o => {
+        o.p.textContent = this._fmt(o.w); this._flow(o.f, pos(o.w));
+        const z = !(o.w >= 1) ? 'add' : 'remove'; o.n.classList[z]('z'); o.t.classList[z]('z');
+      });
       const both = (x, up, y, down, ok) => !ok ? 'n/a' : [[x, up], [y, down]].filter(p => p[0] >= 1).map(p => p[1] + ' ' + this._fmt(p[0])).join('\n') || '0 W';
-      if (V.grid) { V.grid.textContent = both(ge, '\u2190', gi, '\u2192', g); this._ring(V.grid.parentNode, ge > gi ? [['Battery', flows.bg, C.bout], ['Solar', flows.sg, C.solar]] : [], ge > gi ? C.ret : C.grid); }
+      if (V.grid) { V.grid.textContent = both(ge, '\u2190', gi, '\u2192', g); this._ring(V.grid.parentNode, ge > gi ? [['Battery', flows.bg, C.bout], ['Solar', flows.sg, C.solar]] : [], ge > gi ? C.ret : C.grid, own.grid); }
       if (V.battery) {
         const q = c.battery.state_of_charge && this._hass.states[c.battery.state_of_charge], soc = q ? parseFloat(q.state) : NaN;
         V.battery.textContent = both(bc, '\u2193', bd, '\u2191', b);
-        const tone = bd > bc ? C.bout : C.bin; this._bn.style.borderColor = tone; this._bn.style.setProperty('--tint', tone);
+        const tone = own.battery || (bd > bc ? C.bout : C.bin); this._bn.style.borderColor = tone; this._bn.style.setProperty('--tint', tone);
         if (isFinite(soc)) {
           if (!V.soc) { V.soc = el('span', '', this._bn); this._bn.insertBefore(V.soc, V.battery); }
           V.soc.textContent = Math.round(soc) + '%';
@@ -273,16 +314,16 @@
         }
       }
       V.home.textContent = this._fmt(h);
-      this._ring(V.home.parentNode, [['Grid', flows.gh, C.grid], ['Battery', flows.bh, C.bout], ['Solar', flows.sh, C.solar]], C.grid);
+      this._ring(V.home.parentNode, [['Grid', flows.gh, C.grid], ['Battery', flows.bh, C.bout], ['Solar', flows.sh, C.solar]], C.grid, own.home);
       for (let i = this._rows.length - 1; i >= 0; i--) {
         const o = this._rows[i];
         if (o.other) continue;
         const kids = this._rows.filter(x => x.up === o && x.w !== null);
         o.w = o.d.entity ? this._watts(o.d.entity) : kids.length ? kids.reduce((a, x) => a + x.w, 0) : null;
       }
-      const known = this._rows.filter(o => !o.up && !o.other).reduce((a, o) => a + pos(o.w), 0);
+      const listed = this._rows.filter(o => !o.up && !o.other).reduce((a, o) => a + pos(o.w), 0);
       this._rows.forEach(o => {
-        if (o.other) o.w = h === null ? null : Math.max(0, h - known);
+        if (o.other) o.w = h === null ? null : Math.max(0, h - listed);
         const pct = o.w !== null && h ? o.w / h * 100 : NaN;
         o.p.textContent = this._fmt(o.w) + (!o.up && this._z > 0.6 && pct >= 1 ? ' \u00b7 ' + Math.min(100, Math.round(pct)) + '%' : '');
         this._flow(o.f, pos(o.w));
@@ -297,14 +338,15 @@
     static getStubConfig() { return { home: '', devices: [] }; }
     static getConfigForm() {
       const p = { entity: { filter: { device_class: 'power' } } };
-      const src = (name, extra) => ({ name: name, type: 'expandable', schema: [{ name: 'entity', selector: p }, { name: 'name', selector: { text: {} } }].concat(extra, { name: 'tap_action', selector: { ui_action: {} } }) });
+      const src = (name, extra) => ({ name: name, type: 'expandable', schema: [{ name: 'entity', selector: p }, { name: 'name', selector: { text: {} } }, { name: 'color', selector: { ui_color: {} } }].concat(extra, { name: 'tap_action', selector: { ui_action: {} } }) });
       const dir = o => ({ name: 'positive', selector: { select: { mode: 'dropdown', options: o } } });
       return { schema: [
-        { name: 'title', selector: { text: {} } }, { name: 'home', required: true, selector: p },
-        src('solar', []), src('grid', [dir(['import', 'export']), { name: 'import', selector: p }, { name: 'export', selector: p }]),
+        { name: 'title', selector: { text: {} } }, { name: 'home', required: true, selector: p }, { name: 'home_color', selector: { ui_color: {} } },
+        src('solar', [{ name: 'sources', selector: { object: { multiple: true, label_field: 'name', description_field: 'entity', fields: {
+          name: { label: 'Name', selector: { text: {} } }, entity: { label: 'Power sensor', required: true, selector: p }, icon: { label: 'Icon', selector: { icon: {} } }, color: { label: 'Colour', selector: { ui_color: {} } }, tap_action: { label: 'Tap action', selector: { ui_action: {} } } } } } }]), src('grid', [dir(['import', 'export']), { name: 'import', selector: p }, { name: 'export', selector: p }]),
         src('battery', [dir(['charge', 'discharge']), { name: 'charge', selector: p }, { name: 'discharge', selector: p }, { name: 'state_of_charge', selector: { entity: { filter: { device_class: 'battery' } } } }]),
         { name: 'devices', selector: { object: { multiple: true, label_field: 'name', description_field: 'entity', fields: {
-          name: { label: 'Name', selector: { text: {} } }, entity: { label: 'Power sensor', selector: p }, icon: { label: 'Icon', selector: { icon: {} } },
+          name: { label: 'Name', selector: { text: {} } }, entity: { label: 'Power sensor', selector: p }, icon: { label: 'Icon', selector: { icon: {} } }, color: { label: 'Colour', selector: { ui_color: {} } },
           parent: { label: 'Parent device name (blank = Home)', selector: { text: {} } }, connected: { label: 'Plugged-in sensor', selector: { entity: { filter: { domain: ['binary_sensor', 'input_boolean', 'switch', 'sensor'] } } } },
           tap_action: { label: 'Tap action', selector: { ui_action: {} } } } } } },
         { name: 'untracked', default: true, selector: { boolean: {} } }, { name: 'animate', default: true, selector: { boolean: {} } }, { name: 'fill', default: false, selector: { boolean: {} } },
