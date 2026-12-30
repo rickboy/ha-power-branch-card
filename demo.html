@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Power Branch Card demo</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css">
+<style>
+  body { margin: 0; padding: 16px; font-family: Roboto, system-ui, sans-serif; background: #111; color: #e1e1e1;
+    --card-background-color: #1c1c1c; --primary-text-color: #e1e1e1; --secondary-text-color: #9b9b9b; --primary-color: #03a9f4; }
+  body.light { background: #fafafa; color: #212121; --card-background-color: #fff; --primary-text-color: #212121; --secondary-text-color: #727272; }
+  main { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); align-items: start; max-width: 1200px; }
+</style>
+</head>
+<body>
+<!-- Runs the card with made-up data, no Home Assistant needed. Add ?light for the light theme. -->
+<main></main>
+<script>
+  const GLYPHS = {"solar-power": "F0A72", "transmission-tower": "F0D3E", "home": "F02DC", "help": "F02D6", "television": "F0502", "washing-machine": "F072A", "car-electric": "F0B6C", "air-conditioner": "F001B", "fridge": "F0290", "desktop-tower-monitor": "F0AAB", "monitor": "F0379", "power-socket-au": "F0905", "battery": "F0079", "battery-outline": "F008E", "battery-high": "F12A3", "battery-10": "F007A", "battery-20": "F007B", "battery-30": "F007C", "battery-40": "F007D", "battery-50": "F007E", "battery-60": "F007F", "battery-70": "F0080", "battery-80": "F0081", "battery-90": "F0082", "hot-tub": "F0828", "water-boiler": "F0F92", "sofa": "F04B9"};
+  customElements.define('ha-card', class extends HTMLElement {
+    connectedCallback() { this.style.cssText = 'display:block;background:var(--card-background-color);border-radius:12px;border:1px solid rgba(128,128,128,.25)'; }
+  });
+  customElements.define('ha-icon', class extends HTMLElement {
+    static get observedAttributes() { return ['icon']; }
+    attributeChangedCallback(_, __, v) {
+      this.style.cssText = 'font:normal var(--mdc-icon-size,24px)/1 "Material Design Icons"';
+      this.textContent = String.fromCodePoint(parseInt(GLYPHS[v.replace('mdi:', '')] || GLYPHS.help, 16));
+    }
+  });
+  if (location.search.includes('light')) document.body.className = 'light';
+</script>
+<script src="ha-power-branch-card.js"></script>
+<script>
+  const s = (state, unit = 'W') => ({ state: String(state), attributes: { unit_of_measurement: unit } });
+  const day = { load: s(4.9, 'kW'), pv: s(8.1, 'kW'), grid: s(-1.4, 'kW'), batt: s(1.8, 'kW'), soc: s(72, '%'),
+    ac: s(2350), spa: s(1480), tv: s(118), pc: s(210), screen: s(42), fridge: s(85), washer: s(0) };
+  const night = { ...day, load: s(3.1, 'kW'), pv: s(0, 'kW'), grid: s(0.4, 'kW'), batt: s(-2.7, 'kW'), soc: s(41, '%'), ac: s(1650), spa: s(0), washer: s(390) };
+  const sources = { home: 'load', solar: { entity: 'pv' }, grid: { entity: 'grid' }, battery: { entity: 'batt', state_of_charge: 'soc' } };
+  const devices = [
+    { name: 'Aircon', entity: 'ac', icon: 'mdi:air-conditioner' }, { name: 'Spa', entity: 'spa', icon: 'mdi:hot-tub' },
+    { name: 'TV', entity: 'tv', icon: 'mdi:television' }, { name: 'Office', icon: 'mdi:desktop-tower-monitor' },
+    { name: 'PC', entity: 'pc', icon: 'mdi:desktop-tower-monitor', parent: 'Office' }, { name: 'Monitor', entity: 'screen', icon: 'mdi:monitor', parent: 'Office' },
+    { name: 'Fridge', entity: 'fridge', icon: 'mdi:fridge' }, { name: 'Washer', entity: 'washer', icon: 'mdi:washing-machine' }];
+  const add = (config, states) => {
+    const card = document.createElement('power-branch-card');
+    card.setConfig(config); document.querySelector('main').append(card); card.hass = { states }; return card;
+  };
+  add({ title: 'Day', ...sources, devices }, day);
+  add({ title: 'Night', ...sources, devices }, night);
+  add({ title: 'Grid only', home: 'load', grid: { entity: 'load' }, devices: devices.slice(0, 3) }, day);
+</script>
+</body>
+</html>

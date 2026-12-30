@@ -1,0 +1,232 @@
+/*!
+ * power-branch-card 1.0.0
+ * Live power flow for Home Assistant with any number of devices branching off Home.
+ * https://github.com/rickboy/ha-power-branch-card
+ * MIT licence
+ */
+(function () {
+  const PAL = ['#d4c94a', '#c2509f', '#9b59b6', '#4fc3b8', '#5b9bd5', '#e08a4f', '#7cb342', '#e57373', '#7986cb', '#4db6ac'];
+  const C = {
+    solar: 'var(--energy-solar-color,#ff9800)', grid: 'var(--energy-grid-consumption-color,#488fc2)',
+    ret: 'var(--energy-grid-return-color,#8353d1)', bin: 'var(--energy-battery-in-color,#f06292)',
+    bout: 'var(--energy-battery-out-color,#4db6ac)', other: '#8a8a8a'
+  };
+  const LABELS = {
+    title: 'Title', home: 'Total house load', solar: 'Solar', grid: 'Grid', battery: 'Battery', entity: 'Power sensor', name: 'Name',
+    positive: 'A positive reading means', state_of_charge: 'State of charge', devices: 'Devices', untracked: 'Show untracked power',
+    max_power: 'Power at full dot speed', slowest: 'Dot trip time near zero power', fastest: 'Dot trip time at full speed'
+  };
+  const NS = 'http://www.w3.org/2000/svg', ROW = 46;
+  const CSS = ':host{display:block}ha-card{padding:12px 12px 14px;overflow:hidden}.t{font-size:var(--ha-card-header-font-size,24px);padding:4px 4px 12px}' +
+    '.w{position:relative}svg{position:absolute;inset:0;overflow:visible}path{fill:none;stroke-linecap:round}' +
+    '.b{stroke-width:1.2}.d{stroke-width:5.5}' +
+    '.n{position:absolute;box-sizing:border-box;border:2px solid;border-radius:50%;background:var(--card-background-color,#1c1c1c);display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--primary-text-color);font-size:12px;line-height:1.25;cursor:pointer}' +
+    '.n ha-icon{--mdc-icon-size:var(--i,22px)}.s ha-icon{--mdc-icon-size:18px}.h{border-width:4px}.n b{font-weight:500;white-space:nowrap}' +
+    '.l{position:absolute;font-size:12px;color:var(--secondary-text-color);white-space:nowrap;text-align:center;width:90px}' +
+    '.k{position:absolute;right:0;font-size:13px;line-height:17px;cursor:pointer;color:var(--primary-text-color)}.k span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.k .p{color:var(--secondary-text-color);font-variant-numeric:tabular-nums}' +
+    '.z{opacity:.5}:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}@media(prefers-reduced-motion:reduce){.d{display:none}}';
+  const el = (t, c, p) => { const e = document.createElement(t); if (c) e.className = c; if (p) p.appendChild(e); return e; };
+
+  class PowerBranchCard extends HTMLElement {
+    setConfig(c) {
+      if (!c.home) throw new Error('home: set the entity for total house load');
+      const list = (c.devices || []).map((d, i) => Object.assign({ color: PAL[i % PAL.length] }, typeof d === 'string' ? { entity: d } : d));
+      list.forEach(d => {
+        if (d.parent && !list.some(p => p !== d && p.name === d.parent)) throw new Error('No device named "' + d.parent + '" to use as parent');
+        if (!d.entity && !list.some(k => k.parent && k.parent === d.name)) throw new Error('Device "' + (d.name || '?') + '" needs an entity, or children');
+      });
+      const num = (k, d) => { const v = c[k] === undefined ? d : Number(c[k]); if (!(v > 0)) throw new Error(k + ' must be a number above 0'); return v; };
+      this._max = num('max_power', 8000); this._slow = num('slowest', 1.5); this._fast = num('fastest', 0.375);
+      this._rows = [];
+      const walk = (p, depth) => list.filter(d => (d.parent || '') === p).forEach(d => {
+        this._rows.push({ d: d, depth: depth, up: this._rows.find(x => p && x.d.name === p) });
+        if (d.name) walk(d.name, depth + 1);
+      });
+      walk('', 0);
+      if (this._rows.length < list.length) throw new Error('Device parents form a loop');
+      if (c.untracked !== false) this._rows.push({ d: { name: 'Untracked', icon: 'mdi:help', color: C.other }, depth: 0, other: true });
+      this._c = c; this._sig = ''; this._w = 0;
+      if (this._hass) this._draw();
+    }
+    set hass(h) { this._hass = h; this._draw(); }
+    connectedCallback() {
+      this._ro = this._ro || new ResizeObserver(() => this._draw());
+      this._ro.observe(this);
+    }
+    disconnectedCallback() { if (this._ro) this._ro.disconnect(); }
+    getCardSize() { return Math.ceil(this._height() / 50) + 1; }
+    getGridOptions() { return { columns: 12, min_columns: 6 }; }
+    _height() { return Math.max(300, (this._rows || []).length * ROW + 8); }
+
+    _watts(id) {
+      const s = id && this._hass.states[id], v = s ? parseFloat(s.state) : NaN;
+      if (!isFinite(v)) return null;
+      return v * ({ kW: 1000, MW: 1e6, mW: 0.001 }[s.attributes.unit_of_measurement] || 1);
+    }
+    _fmt(w) {
+      if (w === null) return 'n/a';
+      return Math.abs(w) >= 1000 ? (w / 1000).toFixed(1) + ' kW' : Math.round(w) + ' W';
+    }
+    _tap(e, id) {
+      if (!id) { e.style.cursor = 'default'; return; }
+      const go = () => this.dispatchEvent(new CustomEvent('hass-more-info', { bubbles: true, composed: true, detail: { entityId: id } }));
+      e.tabIndex = 0; e.setAttribute('role', 'button'); e.onclick = go;
+      e.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); } };
+    }
+    _node(x, y, rad, color, icon, id, cls) {
+      const n = el('div', 'n ' + cls, this._wrap);
+      n.style.cssText = 'left:' + (x - rad) + 'px;top:' + (y - rad) + 'px;width:' + 2 * rad + 'px;height:' + 2 * rad + 'px;border-color:' + color;
+      el('ha-icon', '', n).setAttribute('icon', icon);
+      this._tap(n, id);
+      return n;
+    }
+    _line(d, color) {
+      const mk = c => { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); p.setAttribute('class', c); p.style.stroke = color; this['_g' + c].appendChild(p); return p; };
+      const a = mk('b'), b = mk('d'), len = a.getTotalLength();
+      b.style.strokeDasharray = '0 ' + (len + 10); // zero-length dash + round cap = one dot
+      return { a: a, b: b, c: color, m: b.animate([{ strokeDashoffset: 0 }, { strokeDashoffset: -len }], { duration: 1000, iterations: Infinity }) };
+    }
+    _build(w) {
+      const c = this._c, H = this._height(), m = H / 2, z = this._z = Math.min(1, Math.max(0, (w - 340) / 110)), R = this._R = 31 + 5 * z, r = 15 + 2 * z, IND = 27 + 2 * z;
+      if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
+      const root = this.shadowRoot; root.textContent = '';
+      el('style', '', root).textContent = CSS;
+      const card = el('ha-card', '', root);
+      if (c.title) el('div', 't', card).textContent = c.title;
+      const wrap = this._wrap = el('div', 'w', card); wrap.style.height = H + 'px';
+      if (this._k < 1) wrap.style.cssText += ';width:' + w + 'px;transform-origin:0 0;transform:scale(' + this._k + ');margin-bottom:' + H * (this._k - 1) + 'px';
+      this._svg = document.createElementNS(NS, 'svg'); this._svg.setAttribute('width', '100%'); this._svg.setAttribute('height', H); wrap.appendChild(this._svg);
+      for (const g of ['b', 'd']) this._svg.appendChild(this['_g' + g] = document.createElementNS(NS, 'g')); // lines, then dots on top
+      const st = 64 + 24 * z, x0 = R + 2, x1 = c.grid ? x0 + st : x0, x2 = c.grid || c.solar || c.battery ? x1 + (c.solar || c.battery ? st : 0) : x0;
+      const X = { g: x0, s: x1, h: x2 }, lx = X.h + R + r + 26 + 20 * z, ys = m - 98, yb = m + 98;
+      const solar = c.solar, grid = c.grid, bat = c.battery, F = this._f = {}, V = this._v = {};
+      const big = (key, x, y, color, icon, conf, name, ly) => {
+        const n = this._node(x, y, R, color, conf.icon || icon, conf.entity, key === 'home' ? 'h' : '');
+        V[key] = el('b', '', n);
+        const l = el('div', 'l', wrap); l.textContent = conf.name || name; l.style.cssText = 'left:' + (x - 45) + 'px;top:' + ly + 'px';
+        return n;
+      };
+      const S = [X.s, ys], G = [X.g, m], B = [X.s, yb];
+      // every line: straight run, one 12px corner, straight run, touching both circles
+      const e = Math.sqrt(R * R - 144) - 1, q = R - 1, xr = S[0] + 12, xl = S[0] - 12, yu = m - 12, yd = m + 12;
+      const add = (k, pts, col) => { F[k] = this._line(this._path(pts), col); };
+      if (solar) add('sh', [[xr, ys + e], [xr, yu], [X.h - e, yu]], C.solar);
+      if (solar && bat) add('sb', [[S[0], ys + q], [S[0], yb - q]], C.bin);
+      if (solar && grid) add('sg', [[xl, ys + e], [xl, yu], [X.g + e, yu]], C.ret);
+      if (grid) add('gh', [[X.g + q, m], [X.h - q, m]], C.grid);
+      if (grid && bat) {
+        const pts = [[X.g + e, yd], [xl, yd], [xl, yb - e]];
+        add('gb', pts, C.grid); add('bg', pts.slice().reverse(), C.ret);
+      }
+      if (bat) add('bh', [[xr, yb - e], [xr, yd], [X.h - e, yd]], C.bout);
+      const top = m - this._rows.length * ROW / 2 + ROW / 2;
+      this._rows.forEach((o, i) => { o.x = lx + o.depth * IND; o.y = top + i * ROW; });
+      this._rows.forEach(o => {
+        const u = o.up, ex = o.x - r + 1, hx = X.h + q, t = (hx + ex) / 2;
+        o.f = this._line(this._path(u ? [[u.x, u.y + r - 1], [u.x, o.y], [ex, o.y]] : [[hx, m], [t, m], [t, o.y], [ex, o.y]]), o.d.color);
+        o.f.low = o.other;
+        o.f.m.currentTime = (o.y - top) / ROW * 370 % 1000; // stagger dots on the shared stretch
+      });
+      if (solar) big('solar', S[0], S[1], C.solar, 'mdi:solar-power', solar, 'Solar', ys - R - 18);
+      if (grid) big('grid', G[0], G[1], C.grid, 'mdi:transmission-tower', grid, 'Grid', m + R + 3);
+      if (bat) { this._bn = big('battery', B[0], B[1], C.bin, 'mdi:battery-high', bat, 'Battery', yb + R + 3); if (z < 0.6) { this._bn.style.fontSize = '10.5px'; this._bn.style.setProperty('--i', '18px'); } }
+      big('home', X.h, m, C.solar, 'mdi:home', { entity: c.home.entity || c.home, name: c.home.name, icon: c.home.icon }, 'Home', m + R + 3);
+      this._rows.forEach(o => {
+        const st = o.d.entity && this._hass.states[o.d.entity], nm = o.d.name || (st && st.attributes.friendly_name) || o.d.entity;
+        o.n = this._node(o.x, o.y, r, o.d.color, o.d.icon || (st && st.attributes.icon) || 'mdi:power-socket-au', o.d.entity, 's');
+        o.t = el('div', 'k', wrap); o.t.style.cssText = 'left:' + (o.x + r + 6) + 'px;top:' + (o.y - 17) + 'px';
+        const a = el('span', '', o.t); a.textContent = a.title = nm; o.p = el('span', 'p', o.t);
+        this._tap(o.t, o.d.entity); o.t.removeAttribute('tabindex');
+      });
+    }
+    _path(p) {
+      let d = 'M' + p[0];
+      for (let i = 1; i < p.length - 1; i++) {
+        const [x, y] = p[i], [ax, ay] = p[i - 1], [bx, by] = p[i + 1], a = Math.hypot(x - ax, y - ay), b = Math.hypot(bx - x, by - y);
+        const c = Math.min(12, i > 1 ? a / 2 : a, i < p.length - 2 ? b / 2 : b);
+        if (c >= 0.5) d += 'L' + (x - (x - ax) / a * c) + ' ' + (y - (y - ay) / a * c) + 'Q' + x + ' ' + y + ' ' + (x + (bx - x) / b * c) + ' ' + (y + (by - y) / b * c);
+      }
+      return d + 'L' + p[p.length - 1];
+    }
+    _flow(f, w) {
+      if (!f) return;
+      const on = w >= 1;
+      if (f.on !== on) { f.on = on; if (on && !f.low) this._gb.appendChild(f.a); else this._gb.prepend(f.a); }
+      f.a.style.stroke = on ? f.c : 'var(--secondary-text-color)'; f.a.style.opacity = on ? 1 : 0.35;
+      f.b.style.visibility = on ? '' : 'hidden';
+      // seconds per trip run from slowest (near 0 W) to fastest (max_power and above); changing the rate keeps the dot's position
+      if (on) f.m.updatePlaybackRate(1 / (this._slow - (this._slow - this._fast) * Math.min(1, w / this._max)));
+    }
+    _draw() {
+      if (!this._hass || !this._c || !this.isConnected) return;
+      const room = (this.clientWidth || 420) - 24, w = Math.max(340, room); // below 340px, shrink the drawing to fit
+      if (room !== this._w) { this._w = room; this._k = room / w; this._sig = ''; }
+      const c = this._c, home = c.home.entity || c.home;
+      const ids = [home, c.solar && c.solar.entity, c.grid && c.grid.entity, c.battery && c.battery.entity, c.battery && c.battery.state_of_charge].concat(this._rows.map(o => o.d.entity));
+      const sig = ids.map(i => i && this._hass.states[i] ? this._hass.states[i].state : '').join('|');
+      if (sig === this._sig) return;
+      if (this._sig === '') this._build(w);
+      this._sig = sig;
+      const pos = v => Math.max(0, v || 0), V = this._v, F = this._f;
+      const s = c.solar ? this._watts(c.solar.entity) : 0;
+      let g = c.grid ? this._watts(c.grid.entity) : 0, b = c.battery ? this._watts(c.battery.entity) : 0;
+      if (g !== null && c.grid && c.grid.positive === 'export') g = -g;
+      if (b !== null && c.battery && c.battery.positive !== 'discharge') b = -b;
+      const h = this._watts(home), S = pos(s), gi = pos(g), ge = pos(-g), bd = pos(b), bc = pos(-b);
+      const sb = Math.min(S, bc), sg = Math.min(S - sb, ge), gb = Math.min(gi, bc - sb), bg = Math.min(bd, ge - sg);
+      this._flow(F.sh, S - sb - sg); this._flow(F.sb, sb); this._flow(F.sg, sg);
+      this._flow(F.gh, gi - gb); this._flow(F.gb, gb); this._flow(F.bg, bg); this._flow(F.bh, bd - bg);
+      if (F.gb) { F.gb.a.style.display = bg >= 1 ? 'none' : ''; F.bg.a.style.display = bg >= 1 ? '' : 'none'; }
+      if (V.solar) V.solar.textContent = this._fmt(s);
+      if (V.grid) { V.grid.textContent = (ge >= 1 ? '\u2190 ' : gi >= 1 ? '\u2192 ' : '') + this._fmt(g === null ? null : Math.abs(g)); V.grid.parentNode.style.borderColor = ge >= 1 ? C.ret : C.grid; }
+      if (V.battery) {
+        const q = c.battery.state_of_charge && this._hass.states[c.battery.state_of_charge], soc = q ? parseFloat(q.state) : NaN;
+        V.battery.textContent = (bc >= 1 ? '\u2193 ' : bd >= 1 ? '\u2191 ' : '') + this._fmt(b === null ? null : Math.abs(b));
+        this._bn.style.borderColor = bd >= 1 ? C.bout : C.bin;
+        if (isFinite(soc)) {
+          if (!V.soc) { V.soc = el('span', '', this._bn); this._bn.insertBefore(V.soc, V.battery); }
+          V.soc.textContent = Math.round(soc) + '%';
+          const t = Math.round(soc / 10) * 10;
+          if (!c.battery.icon) this._bn.querySelector('ha-icon').setAttribute('icon', t >= 100 ? 'mdi:battery' : t < 10 ? 'mdi:battery-outline' : 'mdi:battery-' + t);
+        }
+      }
+      V.home.textContent = this._fmt(h);
+      for (let i = this._rows.length - 1; i >= 0; i--) {
+        const o = this._rows[i];
+        if (o.other) continue;
+        const kids = this._rows.filter(x => x.up === o && x.w !== null);
+        o.w = o.d.entity ? this._watts(o.d.entity) : kids.length ? kids.reduce((a, x) => a + x.w, 0) : null;
+      }
+      const known = this._rows.filter(o => !o.up && !o.other).reduce((a, o) => a + pos(o.w), 0);
+      this._rows.forEach(o => {
+        if (o.other) o.w = h === null ? null : Math.max(0, h - known);
+        const pct = o.w !== null && h ? o.w / h * 100 : NaN;
+        o.p.textContent = this._fmt(o.w) + (!o.up && this._z > 0.6 && pct >= 1 ? ' \u00b7 ' + Math.min(100, Math.round(pct)) + '%' : '');
+        this._flow(o.f, pos(o.w));
+        const z = !(o.w >= 1) ? 'add' : 'remove'; o.n.classList[z]('z'); o.t.classList[z]('z');
+      });
+    }
+    static getStubConfig() { return { home: '', devices: [] }; }
+    static getConfigForm() {
+      const p = { entity: { filter: { device_class: 'power' } } };
+      const src = (name, extra) => ({ name: name, type: 'expandable', schema: [{ name: 'entity', selector: p }, { name: 'name', selector: { text: {} } }].concat(extra) });
+      const dir = o => ({ name: 'positive', selector: { select: { mode: 'dropdown', options: o } } });
+      return { schema: [
+        { name: 'title', selector: { text: {} } }, { name: 'home', required: true, selector: p },
+        src('solar', []), src('grid', [dir(['import', 'export'])]),
+        src('battery', [dir(['charge', 'discharge']), { name: 'state_of_charge', selector: { entity: { filter: { device_class: 'battery' } } } }]),
+        { name: 'devices', selector: { object: { multiple: true, label_field: 'name', description_field: 'entity', fields: {
+          name: { label: 'Name', selector: { text: {} } }, entity: { label: 'Power sensor', selector: p }, icon: { label: 'Icon', selector: { icon: {} } },
+          parent: { label: 'Parent device name (blank = Home)', selector: { text: {} } } } } } },
+        { name: 'untracked', default: true, selector: { boolean: {} } },
+        { name: 'max_power', default: 8000, selector: { number: { min: 100, max: 100000, step: 100, mode: 'box', unit_of_measurement: 'W' } } },
+        { name: 'slowest', default: 1.5, selector: { number: { min: 0.1, max: 20, step: 0.1, mode: 'box', unit_of_measurement: 's' } } },
+        { name: 'fastest', default: 0.375, selector: { number: { min: 0.1, max: 20, step: 'any', mode: 'box', unit_of_measurement: 's' } } }],
+      computeLabel: f => LABELS[f.name] };
+    }
+  }
+  if (!customElements.get('power-branch-card')) {
+    customElements.define('power-branch-card', PowerBranchCard);
+    (window.customCards = window.customCards || []).push({ type: 'power-branch-card', name: 'Power Branch Card', description: 'Live power flow with any number of devices', preview: false, documentationURL: 'https://github.com/rickboy/ha-power-branch-card' });
+  }
+})();
