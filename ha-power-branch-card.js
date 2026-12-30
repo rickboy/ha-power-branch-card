@@ -1,5 +1,5 @@
 /*!
- * power-branch-card 1.0.0
+ * power-branch-card 1.1.0
  * Live power flow for Home Assistant with any number of devices branching off Home.
  * https://github.com/rickboy/ha-power-branch-card
  * MIT licence
@@ -13,6 +13,7 @@
   };
   const LABELS = {
     title: 'Title', home: 'Total house load', solar: 'Solar', grid: 'Grid', battery: 'Battery', entity: 'Power sensor', name: 'Name',
+    import: 'Or: import sensor', export: 'Export sensor', charge: 'Or: charging sensor', discharge: 'Discharging sensor',
     positive: 'A positive reading means', state_of_charge: 'State of charge', devices: 'Devices', untracked: 'Show untracked power',
     max_power: 'Power at full dot speed', slowest: 'Dot trip time near zero power', fastest: 'Dot trip time at full speed'
   };
@@ -21,11 +22,22 @@
     '.w{position:relative}svg{position:absolute;inset:0;overflow:visible}path{fill:none;stroke-linecap:round}' +
     '.b{stroke-width:1.2}.d{stroke-width:5.5}' +
     '.n{position:absolute;box-sizing:border-box;border:2px solid;border-radius:50%;background:var(--card-background-color,#1c1c1c);display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--primary-text-color);font-size:12px;line-height:1.25;cursor:pointer}' +
-    '.n ha-icon{--mdc-icon-size:var(--i,22px)}.s ha-icon{--mdc-icon-size:18px}.h{border-width:4px}.n b{font-weight:500;white-space:nowrap}' +
+    '.n ha-icon{--mdc-icon-size:var(--i,22px)}.s ha-icon{--mdc-icon-size:18px}.h{border-width:4px}.n b{font-weight:500;white-space:pre;text-align:center}' +
     '.l{position:absolute;font-size:12px;color:var(--secondary-text-color);white-space:nowrap;text-align:center;width:90px}' +
     '.k{position:absolute;right:0;font-size:13px;line-height:17px;cursor:pointer;color:var(--primary-text-color)}.k span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.k .p{color:var(--secondary-text-color);font-variant-numeric:tabular-nums}' +
     '.z{opacity:.5}:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}@media(prefers-reduced-motion:reduce){.d{display:none}}';
   const el = (t, c, p) => { const e = document.createElement(t); if (c) e.className = c; if (p) p.appendChild(e); return e; };
+
+  // Works out how much each source sends where, from totals in watts. Same order as Home Assistant's Energy dashboard:
+  // import the home can't have used charged the battery; then solar charges, exports and supplies the home.
+  const split = (solar, imp, exp, charge, discharge) => {
+    const home = Math.max(0, solar + imp + discharge - exp - charge);
+    const early = Math.min(charge, Math.max(0, imp - home));
+    const sb = Math.min(solar, charge - early), sg = Math.min(solar - sb, exp), bg = Math.min(discharge, exp - sg);
+    const gb = early + Math.min(imp - early, charge - early - sb);
+    const sh = Math.min(solar - sb - sg, home), bh = Math.min(discharge - bg, home - sh), gh = Math.min(imp - gb, home - sh - bh);
+    return { sh, sb, sg, gh, gb, bh, bg };
+  };
 
   class PowerBranchCard extends HTMLElement {
     setConfig(c) {
@@ -45,7 +57,9 @@
       walk('', 0);
       if (this._rows.length < list.length) throw new Error('Device parents form a loop');
       if (c.untracked !== false) this._rows.push({ d: { name: 'Untracked', icon: 'mdi:help', color: C.other }, depth: 0, other: true });
-      this._c = c; this._sig = ''; this._w = 0;
+      const used = (o, keys) => (o && keys.some(k => o[k]) ? o : undefined);
+      this._c = Object.assign({}, c, { solar: used(c.solar, ['entity']), grid: used(c.grid, ['entity', 'import', 'export']), battery: used(c.battery, ['entity', 'charge', 'discharge']) });
+      this._sig = ''; this._w = 0;
       if (this._hass) this._draw();
     }
     set hass(h) { this._hass = h; this._draw(); }
@@ -62,6 +76,16 @@
       const s = id && this._hass.states[id], v = s ? parseFloat(s.state) : NaN;
       if (!isFinite(v)) return null;
       return v * ({ kW: 1000, MW: 1e6, mW: 0.001 }[s.attributes.unit_of_measurement] || 1);
+    }
+    // Reads grid or battery as [into the house, out of the house], from separate sensors or one signed sensor. null = no reading.
+    _pair(o, inKey, outKey, outIsPositive) {
+      if (!o) return [0, 0];
+      if (o[inKey] || o[outKey]) {
+        const a = this._watts(o[inKey]), b = this._watts(o[outKey]);
+        return a === null && b === null ? null : [Math.max(0, a || 0), Math.max(0, b || 0)];
+      }
+      const v = this._watts(o.entity), x = outIsPositive ? -v : v;
+      return v === null ? null : [Math.max(0, x), Math.max(0, -x)];
     }
     _fmt(w) {
       if (w === null) return 'n/a';
@@ -128,8 +152,8 @@
         o.f.m.currentTime = (o.y - top) / ROW * 370 % 1000; // stagger dots on the shared stretch
       });
       if (solar) big('solar', S[0], S[1], C.solar, 'mdi:solar-power', solar, 'Solar', ys - R - 18);
-      if (grid) big('grid', G[0], G[1], C.grid, 'mdi:transmission-tower', grid, 'Grid', m + R + 3);
-      if (bat) { this._bn = big('battery', B[0], B[1], C.bin, 'mdi:battery-high', bat, 'Battery', yb + R + 3); if (z < 0.6) { this._bn.style.fontSize = '10.5px'; this._bn.style.setProperty('--i', '18px'); } }
+      if (grid) big('grid', G[0], G[1], C.grid, 'mdi:transmission-tower', Object.assign({}, grid, { entity: grid.import || grid.export || grid.entity }), 'Grid', m + R + 3);
+      if (bat) { this._bn = big('battery', B[0], B[1], C.bin, 'mdi:battery-high', Object.assign({}, bat, { entity: bat.charge || bat.discharge || bat.entity }), 'Battery', yb + R + 3); if (z < 0.6) { this._bn.style.fontSize = '10.5px'; this._bn.style.setProperty('--i', '18px'); } }
       big('home', X.h, m, C.solar, 'mdi:home', { entity: c.home.entity || c.home, name: c.home.name, icon: c.home.icon }, 'Home', m + R + 3);
       this._rows.forEach(o => {
         const st = o.d.entity && this._hass.states[o.d.entity], nm = o.d.name || (st && st.attributes.friendly_name) || o.d.entity;
@@ -162,27 +186,26 @@
       const room = (this.clientWidth || 420) - 24, w = Math.max(340, room); // below 340px, shrink the drawing to fit
       if (room !== this._w) { this._w = room; this._k = room / w; this._sig = ''; }
       const c = this._c, home = c.home.entity || c.home;
-      const ids = [home, c.solar && c.solar.entity, c.grid && c.grid.entity, c.battery && c.battery.entity, c.battery && c.battery.state_of_charge].concat(this._rows.map(o => o.d.entity));
+      const gc = c.grid || {}, bt = c.battery || {};
+      const ids = [home, c.solar && c.solar.entity, gc.entity, gc.import, gc.export, bt.entity, bt.charge, bt.discharge, bt.state_of_charge].concat(this._rows.map(o => o.d.entity));
       const sig = ids.map(i => i && this._hass.states[i] ? this._hass.states[i].state : '').join('|');
       if (sig === this._sig) return;
       if (this._sig === '') this._build(w);
       this._sig = sig;
       const pos = v => Math.max(0, v || 0), V = this._v, F = this._f;
       const s = c.solar ? this._watts(c.solar.entity) : 0;
-      let g = c.grid ? this._watts(c.grid.entity) : 0, b = c.battery ? this._watts(c.battery.entity) : 0;
-      if (g !== null && c.grid && c.grid.positive === 'export') g = -g;
-      if (b !== null && c.battery && c.battery.positive !== 'discharge') b = -b;
-      const h = this._watts(home), S = pos(s), gi = pos(g), ge = pos(-g), bd = pos(b), bc = pos(-b);
-      const sb = Math.min(S, bc), sg = Math.min(S - sb, ge), gb = Math.min(gi, bc - sb), bg = Math.min(bd, ge - sg);
-      this._flow(F.sh, S - sb - sg); this._flow(F.sb, sb); this._flow(F.sg, sg);
-      this._flow(F.gh, gi - gb); this._flow(F.gb, gb); this._flow(F.bg, bg); this._flow(F.bh, bd - bg);
+      const g = this._pair(c.grid, 'import', 'export', gc.positive === 'export'), b = this._pair(c.battery, 'discharge', 'charge', bt.positive !== 'discharge');
+      const h = this._watts(home), [gi, ge] = g || [0, 0], [bd, bc] = b || [0, 0];
+      const flows = split(pos(s), gi, ge, bc, bd), bg = flows.bg;
+      Object.keys(flows).forEach(k => this._flow(F[k], flows[k]));
       if (F.gb) { F.gb.a.style.display = bg >= 1 ? 'none' : ''; F.bg.a.style.display = bg >= 1 ? '' : 'none'; }
       if (V.solar) V.solar.textContent = this._fmt(s);
-      if (V.grid) { V.grid.textContent = (ge >= 1 ? '\u2190 ' : gi >= 1 ? '\u2192 ' : '') + this._fmt(g === null ? null : Math.abs(g)); V.grid.parentNode.style.borderColor = ge >= 1 ? C.ret : C.grid; }
+      const both = (x, up, y, down, ok) => !ok ? 'n/a' : [[x, up], [y, down]].filter(p => p[0] >= 1).map(p => p[1] + ' ' + this._fmt(p[0])).join('\n') || '0 W';
+      if (V.grid) { V.grid.textContent = both(ge, '\u2190', gi, '\u2192', g); V.grid.parentNode.style.borderColor = ge > gi ? C.ret : C.grid; }
       if (V.battery) {
         const q = c.battery.state_of_charge && this._hass.states[c.battery.state_of_charge], soc = q ? parseFloat(q.state) : NaN;
-        V.battery.textContent = (bc >= 1 ? '\u2193 ' : bd >= 1 ? '\u2191 ' : '') + this._fmt(b === null ? null : Math.abs(b));
-        this._bn.style.borderColor = bd >= 1 ? C.bout : C.bin;
+        V.battery.textContent = both(bc, '\u2193', bd, '\u2191', b);
+        this._bn.style.borderColor = bd > bc ? C.bout : C.bin;
         if (isFinite(soc)) {
           if (!V.soc) { V.soc = el('span', '', this._bn); this._bn.insertBefore(V.soc, V.battery); }
           V.soc.textContent = Math.round(soc) + '%';
@@ -206,6 +229,7 @@
         const z = !(o.w >= 1) ? 'add' : 'remove'; o.n.classList[z]('z'); o.t.classList[z]('z');
       });
     }
+    static get split() { return split; }
     static getStubConfig() { return { home: '', devices: [] }; }
     static getConfigForm() {
       const p = { entity: { filter: { device_class: 'power' } } };
@@ -213,8 +237,8 @@
       const dir = o => ({ name: 'positive', selector: { select: { mode: 'dropdown', options: o } } });
       return { schema: [
         { name: 'title', selector: { text: {} } }, { name: 'home', required: true, selector: p },
-        src('solar', []), src('grid', [dir(['import', 'export'])]),
-        src('battery', [dir(['charge', 'discharge']), { name: 'state_of_charge', selector: { entity: { filter: { device_class: 'battery' } } } }]),
+        src('solar', []), src('grid', [dir(['import', 'export']), { name: 'import', selector: p }, { name: 'export', selector: p }]),
+        src('battery', [dir(['charge', 'discharge']), { name: 'charge', selector: p }, { name: 'discharge', selector: p }, { name: 'state_of_charge', selector: { entity: { filter: { device_class: 'battery' } } } }]),
         { name: 'devices', selector: { object: { multiple: true, label_field: 'name', description_field: 'entity', fields: {
           name: { label: 'Name', selector: { text: {} } }, entity: { label: 'Power sensor', selector: p }, icon: { label: 'Icon', selector: { icon: {} } },
           parent: { label: 'Parent device name (blank = Home)', selector: { text: {} } } } } } },

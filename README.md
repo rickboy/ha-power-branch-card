@@ -55,14 +55,28 @@ devices:
     parent: Office
 ```
 
+If your grid or battery has a separate sensor for each direction, use those instead:
+
+```yaml
+grid:
+  import: sensor.grid_import_power
+  export: sensor.grid_export_power
+battery:
+  charge: sensor.battery_charge_power
+  discharge: sensor.battery_discharge_power
+  state_of_charge: sensor.battery_level
+```
+
 ## Options
 
 | Option | Default | Description |
 |---|---|---|
 | `home` | required | Sensor for total house load |
 | `solar` | none | `entity`, plus optional `name` and `icon` |
-| `grid` | none | As above, plus `positive`: `import` (default) or `export` |
-| `battery` | none | As above, plus `positive`: `charge` (default) or `discharge`, and `state_of_charge` |
+| `grid` | none | One signed sensor as `entity`, or separate `import` and `export` sensors. Plus optional `name` and `icon`. |
+| `grid.positive` | `import` | For `entity` only: what a positive reading means, `import` or `export` |
+| `battery` | none | One signed sensor as `entity`, or separate `charge` and `discharge` sensors. Plus optional `state_of_charge`, `name` and `icon`. |
+| `battery.positive` | `charge` | For `entity` only: what a positive reading means, `charge` or `discharge` |
 | `devices` | none | List of devices, see below |
 | `untracked` | `true` | Show the load your devices don't explain |
 | `title` | none | Card title |
@@ -80,7 +94,7 @@ devices:
 | `color` | Any CSS colour. YAML only. |
 | `parent` | `name` of the device this one sits under. Leave out to branch from Home. |
 
-Sensors can report W, kW or MW.
+Sensors can report W, kW or MW. Separate direction sensors should read zero or above, and they take priority if `entity` is also set.
 
 ## If the numbers look wrong
 
@@ -90,7 +104,6 @@ Sensors can report W, kW or MW.
 
 ## Limits
 
-- Grid and battery each need one signed sensor. If you have separate import and export sensors, combine them with a template helper.
 - Your sensors show totals, not where each watt went, so the card works out the split between solar, battery and grid. It uses the same order as Power Flow Card Plus and Home Assistant's Energy dashboard: solar charges the battery first, then exports, then supplies the home.
 
 ## Development
